@@ -109,7 +109,7 @@ export function deviceLabel(ua = nav()?.userAgent ?? ""): string {
 
 /**
  * Bring this device in line with what the server just said: close alarms
- * that are over or acknowledged, and set the app icon's badge.
+ * that are over or cleared, and set the app icon's badge.
  */
 export async function syncShown(live: Set<number>): Promise<void> {
   try {

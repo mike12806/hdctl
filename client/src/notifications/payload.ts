@@ -11,7 +11,7 @@ export type Severity = "critical" | "warning" | "info";
 export interface PushPayload {
   v: 1;
   kind: Kind;
-  /** The incident, for Acknowledge and Mute. Null for a test. */
+  /** The incident, for Clear and Mute. Null for a test. */
   id: number | null;
   /** One per thing (hdctl:target:harbor), so a recovery replaces the alarm it answers. */
   tag: string;
@@ -22,7 +22,7 @@ export interface PushPayload {
   url: string;
   /** When it happened, epoch ms. */
   at: number;
-  /** Open, unacknowledged incidents: the app icon's badge. */
+  /** Open incidents not yet cleared: the app icon's badge. */
   open: number;
 }
 
@@ -75,7 +75,7 @@ export type ShowOptions = NotificationOptions & {
 /**
  * How each kind is shown:
  *  - open, escalate: buzz even when replacing an older notification for the
- *    same thing (renotify), with Acknowledge and Mute 1 h buttons where the
+ *    same thing (renotify), with Clear and Mute 1 h buttons where the
  *    platform shows them (not iOS: there a tap opens the page). A critical one
  *    stays on a desktop screen until dealt with.
  *  - resolve: replaces the alarm under the same tag, silently (no sound or
@@ -103,7 +103,7 @@ export function toNotification(p: PushPayload, images: { icon: string; badge: st
       actions:
         alarm && p.id !== null
           ? [
-              { action: ACK, title: "Acknowledge" },
+              { action: ACK, title: "Clear" },
               { action: MUTE, title: `Mute ${MUTE_MINUTES / 60} h` },
             ]
           : [],
@@ -116,7 +116,7 @@ type Shown = { data: unknown; tag?: string; close(): void };
 
 /**
  * Tidy this device's notifications against what the server just said: close
- * the alarms no longer open and unacknowledged (resolved, acknowledged on
+ * the alarms no longer open and uncleared (resolved, cleared on
  * another device, or gone), and every "Resolved" one, which hdctl's own page
  * now shows. A push is a copy that lives on the device, so nothing the server
  * does can take it back; the page does, whenever it reads the incidents. Call

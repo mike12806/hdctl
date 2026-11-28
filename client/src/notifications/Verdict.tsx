@@ -21,7 +21,7 @@ export function Verdict() {
   const checked = feed.data?.feeds.filter((f) => FEEDS[f.feed]).reduce((m, f) => Math.max(m, f.checkedAt), 0) ?? 0;
   const open = feed.data ? [...feed.data.open].sort(byUrgency) : [];
   return (
-    <section className={`verdict verdict-big verdict-${h.tone}`} aria-label="Is anything broken?" aria-live="polite">
+    <section className={`verdict verdict-big verdict-${h.tone}${h.quiet ? " verdict-quiet" : ""}`} aria-label="Is anything broken?" aria-live="polite">
       <div className="verdict-head">
         <span className="verdict-mark" aria-hidden>
           {h.tone === "good" ? <CheckIcon size={22} /> : h.tone === "muted" ? <span className="dot dot-muted" /> : <AlertIcon size={22} />}
@@ -29,7 +29,7 @@ export function Verdict() {
         <div className="verdict-text">
           <strong>{h.label}</strong>
           <span className="muted small">
-            {h.problems ? (h.unacked ? `${h.unacked} not acknowledged yet` : "all acknowledged") : h.detail}
+            {h.problems ? (h.unacked ? `${h.unacked} new` : "all cleared, not fixed yet") : h.detail}
             {checked > 0 && ` · checked ${ago(checked, now)}`}
           </span>
         </div>
@@ -46,7 +46,7 @@ export function Verdict() {
               <Link to={i.url}>{i.title}</Link>
               <span className="muted small">
                 {SOURCE_SHORT[i.source]} · {lasted(i.firstSeenAt, now)}
-                {i.ackedAt ? " · acknowledged" : ""}
+                {i.ackedAt ? " · cleared" : ""}
               </span>
             </li>
           ))}

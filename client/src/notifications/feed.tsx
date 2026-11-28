@@ -31,5 +31,5 @@ export function useIncidentFeed(): Feed {
   return feed;
 }
 
-/** Open and not acknowledged: what the badge counts and what stays on a lock screen. */
+/** Open and not cleared (acknowledged, to the API): what the badge counts and what stays on a lock screen. */
 export const live = (feed: IncidentFeed) => feed.open.filter((i) => i.ackedAt === null).map((i) => i.id);
