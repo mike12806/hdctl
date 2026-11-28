@@ -123,7 +123,16 @@ feed what is wrong, each from its own system of record:
 | DNS | Each Pi-hole's own API, every 10 minutes | Blocking switched off across two reads (ten to twenty minutes: longer than a "disable for 5 minutes") |
 
 What each device hears about is its own choice (feeds, minimum severity,
-recoveries), set on the Notifications page.
+recoveries), set on the Notifications page's Settings tab.
+
+**At a glance.** The same incidents answer "is anything broken?" on every
+page: a pill in the top bar says **All clear**, **3 problems** (coloured by
+the worst) or **Unknown**, with a bell counting what's still unacknowledged;
+a tap opens a panel to acknowledge or mute from wherever you are. The Status
+page leads with the same verdict and lists what's broken, and the browser tab
+reads "(3) hdctl". "All clear" is only said when it's known: a feed that
+couldn't be read, or hasn't been evaluated for two of its intervals, makes it
+"Can't see Alertmanager" instead.
 
 - **One notification per thing, replaced, not stacked.** Each push carries a
   tag per thing (`hdctl:target:harbor`), so its recovery ("Resolved: Harbor,

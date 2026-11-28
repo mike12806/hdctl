@@ -22,6 +22,9 @@ export function IncidentFeedProvider({ children }: { children: ReactNode }) {
   return <FeedContext.Provider value={feed}>{children}</FeedContext.Provider>;
 }
 
+/** The feed, or null outside the app shell (a page rendered on its own, in a test). */
+export const useIncidentFeedIfAny = (): Feed | null => useContext(FeedContext);
+
 export function useIncidentFeed(): Feed {
   const feed = useContext(FeedContext);
   if (!feed) throw new Error("useIncidentFeed outside IncidentFeedProvider");
