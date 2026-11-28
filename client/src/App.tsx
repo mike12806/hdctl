@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { NavLink, Route, Routes, useLocation } from "react-router-dom";
+import { useCallback, useEffect, useState } from "react";
+import { Route, Routes, useLocation } from "react-router-dom";
 import { NEW_BUILD_EVENT, api } from "./api";
 import { reloadPage } from "./reload";
 import { StatusPage } from "./pages/Status";
@@ -13,21 +13,9 @@ import { ActionsPage } from "./pages/Actions";
 import { PullsPage } from "./pages/Pulls";
 import { AuditPage } from "./pages/Audit";
 import { NotificationsPage } from "./pages/Notifications";
-import { IncidentFeedProvider, live, useIncidentFeed } from "./notifications/feed";
-
-const NAV = [
-  { to: "/", label: "Status", end: true },
-  { to: "/metrics", label: "Metrics" },
-  { to: "/argo", label: "Argo CD" },
-  { to: "/proxmox", label: "Proxmox" },
-  { to: "/unifi", label: "UniFi" },
-  { to: "/dns", label: "DNS" },
-  { to: "/uptime", label: "Uptime" },
-  { to: "/actions", label: "Actions" },
-  { to: "/pulls", label: "Pull requests" },
-  { to: "/notifications", label: "Notifications" },
-  { to: "/audit", label: "Audit" },
-];
+import { IncidentFeedProvider, useIncidentFeed } from "./notifications/feed";
+import { HealthButton, NotificationsPanel, PanelOpener } from "./notifications/Panel";
+import { BottomBar, MoreSheet, TopTabs, usePins } from "./nav";
 
 export function App() {
   return (
@@ -37,15 +25,14 @@ export function App() {
   );
 }
 
-/** Open, unacknowledged incidents, on the Notifications tab. Nothing while the count isn't current. */
-function OpenCount() {
-  const { data } = useIncidentFeed();
-  const n = data ? live(data).length : 0;
-  return n > 0 ? (
-    <span className="tab-count" aria-label={`${n} open`}>
-      {n}
-    </span>
-  ) : null;
+/** The browser tab says how many problems there are, so a glance at the tab strip is enough. */
+function TabTitle() {
+  const feed = useIncidentFeed();
+  const n = feed.data?.open.length ?? 0;
+  useEffect(() => {
+    document.title = n ? `(${n}) hdctl` : "hdctl";
+  }, [n]);
+  return null;
 }
 
 function Shell() {
@@ -59,7 +46,8 @@ function Shell() {
   // unless a confirmation dialog is open (then ask, so nothing is lost).
   useEffect(() => {
     const onNewBuild = () => {
-      if (document.querySelector("dialog[open]")) setNewBuild(true);
+      // The navigation sheets hold nothing typed: only a confirmation dialog counts.
+      if (document.querySelector("dialog[open]:not(.sheet)")) setNewBuild(true);
       else reloadPage();
     };
     window.addEventListener(NEW_BUILD_EVENT, onNewBuild);
@@ -74,58 +62,28 @@ function Shell() {
     return () => window.removeEventListener("pageshow", onShow);
   }, []);
 
-  // On a phone the tabs are a bottom bar that scrolls sideways (styles.css):
-  // keep the current page's tab in view, centred, after every navigation,
-  // and mark the side(s) with more tabs past the edge so the bar fades there.
+  const pins = usePins();
+  const [sheet, setSheet] = useState<"more" | "notifications" | null>(null);
+  const close = () => setSheet(null);
+  const openPanel = useCallback(() => setSheet("notifications"), []);
+  // A sheet left open would cover the page just navigated to.
   const { pathname } = useLocation();
-  const tabsRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const bar = tabsRef.current;
-    if (!bar) return;
-    const mark = () => {
-      const more = bar.scrollWidth - bar.clientWidth;
-      bar.toggleAttribute("data-more-left", more > 1 && bar.scrollLeft > 1);
-      bar.toggleAttribute("data-more-right", more > 1 && bar.scrollLeft < more - 1);
-    };
-    mark();
-    bar.addEventListener("scroll", mark, { passive: true });
-    window.addEventListener("resize", mark);
-    return () => {
-      bar.removeEventListener("scroll", mark);
-      window.removeEventListener("resize", mark);
-    };
-  }, []);
-  useEffect(() => {
-    const bar = tabsRef.current;
-    const tab = bar?.querySelector<HTMLElement>(".tab-active");
-    if (!bar || !tab || bar.scrollWidth <= bar.clientWidth) return;
-    const b = bar.getBoundingClientRect();
-    const t = tab.getBoundingClientRect();
-    bar.scrollLeft += t.left + t.width / 2 - (b.left + b.width / 2);
-  }, [pathname]);
+  useEffect(() => setSheet(null), [pathname]);
 
   return (
     <div className="shell">
-      <nav className="topbar">
+      <header className="topbar">
         <a className="brand" href="/" aria-label="hdctl home">
           <span className="brand-prompt">❯</span>
           <span className="brand-name">hdctl</span>
           <span className="brand-sub">home data center</span>
         </a>
-        <div className="tabs-bar">
-          <div className="tabs" ref={tabsRef}>
-            {NAV.map((n) => (
-              <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `tab${isActive ? " tab-active" : ""}`}>
-                {n.label}
-                {n.to === "/notifications" && <OpenCount />}
-              </NavLink>
-            ))}
-          </div>
-        </div>
+        <TopTabs />
+        <HealthButton open={sheet === "notifications"} onOpen={openPanel} />
         <div className="whoami" title="Signed in through Cloudflare Access">
           {email ?? ""}
         </div>
-      </nav>
+      </header>
       {newBuild && (
         <div className="note note-setup banner" role="status">
           <strong>hdctl was updated</strong>
@@ -136,6 +94,7 @@ function Shell() {
         </div>
       )}
       <main className="content">
+        <PanelOpener.Provider value={openPanel}>
         <Routes>
           <Route path="/" element={<StatusPage />} />
           <Route path="/metrics" element={<MetricsPage />} />
@@ -150,7 +109,12 @@ function Shell() {
           <Route path="/audit" element={<AuditPage />} />
           <Route path="*" element={<StatusPage />} />
         </Routes>
+        </PanelOpener.Provider>
       </main>
+      <BottomBar pins={pins.pins} moreOpen={sheet === "more"} onMore={() => setSheet("more")} />
+      <MoreSheet open={sheet === "more"} onClose={close} {...pins} />
+      <NotificationsPanel open={sheet === "notifications"} onClose={close} />
+      <TabTitle />
     </div>
   );
 }

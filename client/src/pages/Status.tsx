@@ -3,6 +3,7 @@ import { ago, pct } from "../format";
 import { useNow, usePoll } from "../hooks";
 import { AsOf, Dot, ErrorNote, Loading, PageHeader, type Tone } from "../components/ui";
 import { UptimeSummary } from "../components/UptimeSummary";
+import { Verdict } from "../notifications/Verdict";
 
 const TONE: Record<State, Tone> = { up: "good", degraded: "warn", down: "bad" };
 const ORDER = ["proxmox", "vault", "backup", "storage", "network", "apps", "cluster"];
@@ -18,6 +19,8 @@ export function StatusPage() {
 
   return (
     <>
+      <Verdict />
+
       <PageHeader
         title="Status"
         subtitle={

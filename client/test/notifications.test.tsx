@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Device, Devices, IncidentFeed, NotifyIncident } from "../src/api";
@@ -101,9 +101,10 @@ beforeEach(() => {
   );
 });
 
-function renderPage() {
+/** The page, on its Incidents tab or (`"settings"`) its Settings tab. */
+function renderPage(tab?: "settings") {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[tab ? `/notifications?tab=${tab}` : "/notifications"]}>
       <IncidentFeedProvider>
         <NotificationsPage />
       </IncidentFeedProvider>
@@ -117,7 +118,7 @@ describe("turning notifications on", () => {
   it("asks permission from the tap, subscribes with hdctl's key, and registers this device by name", async () => {
     const b = fakeBrowser();
     Object.defineProperty(navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/141.0 Mobile Safari/537.36" });
-    renderPage();
+    renderPage("settings");
     fireEvent.click(await screen.findByRole("button", { name: "Turn on notifications" }));
     expect(await screen.findByText("Notifications are on. A confirmation is on its way to this device.")).toBeTruthy();
 
@@ -134,7 +135,7 @@ describe("turning notifications on", () => {
 
   it("says so, and registers nothing, when permission is declined", async () => {
     fakeBrowser({ grant: "denied" });
-    renderPage();
+    renderPage("settings");
     fireEvent.click(await screen.findByRole("button", { name: "Turn on notifications" }));
     expect((await screen.findByRole("alert")).textContent).toContain("blocked for hdctl");
     expect(calls.filter((c) => c.method === "POST")).toEqual([]);
@@ -142,7 +143,7 @@ describe("turning notifications on", () => {
 
   it("tells an iPhone in Safari to add hdctl to the Home Screen first", async () => {
     Object.defineProperty(navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 Version/26.1 Mobile/15E148 Safari/604.1" });
-    renderPage();
+    renderPage("settings");
     expect(await screen.findByText("Add hdctl to your Home Screen")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Turn on notifications" })).toBeNull();
   });
@@ -150,13 +151,13 @@ describe("turning notifications on", () => {
   it("says it isn't set up until the deploy has created the VAPID keys", async () => {
     fakeBrowser();
     devices = { status: 503, body: { error: "VAPID keys aren't set.", setup: true } };
-    renderPage();
+    renderPage("settings");
     expect(await screen.findByText("Not set up yet")).toBeTruthy();
   });
 
   it("offers to register again a subscription hdctl no longer has", async () => {
     fakeBrowser({ subscribed: true, permission: "granted" });
-    renderPage();
+    renderPage("settings");
     fireEvent.click(await screen.findByRole("button", { name: "Register this device" }));
     expect(await screen.findByText("Notifications are on. A confirmation is on its way to this device.")).toBeTruthy();
   });
@@ -166,7 +167,7 @@ describe("this device, once on", () => {
   it("sends a test and reports the push service's answer", async () => {
     fakeBrowser({ subscribed: true, permission: "granted" });
     devices = { publicKey: KEY, devices: [await thisDevice()] };
-    renderPage();
+    renderPage("settings");
     fireEvent.click(await screen.findByRole("button", { name: "Send a test" }));
     expect(await screen.findByText("Sent. It should arrive within a few seconds.")).toBeTruthy();
     expect(calls.at(-2)).toMatchObject({ method: "POST", path: "/api/notify/devices/5/test" });
@@ -175,7 +176,7 @@ describe("this device, once on", () => {
   it("turns off: unsubscribes the browser and removes the device", async () => {
     const b = fakeBrowser({ subscribed: true, permission: "granted" });
     devices = { publicKey: KEY, devices: [await thisDevice()] };
-    renderPage();
+    renderPage("settings");
     const sub = b.state.sub!;
     fireEvent.click(await screen.findByRole("button", { name: "Turn off" }));
     expect(await screen.findByText("Turned off. hdctl won't push to this device any more.")).toBeTruthy();
@@ -187,8 +188,12 @@ describe("this device, once on", () => {
   it("changes what a device is told about", async () => {
     fakeBrowser({ subscribed: true, permission: "granted" });
     devices = { publicKey: KEY, devices: [await thisDevice()] };
-    renderPage();
-    fireEvent.click(await screen.findByLabelText("Argo CD apps degraded or failing to sync"));
+    renderPage("settings");
+    // Folded to a line until edited.
+    expect((await screen.findByText("Warnings and critical · 4 of 8 sources · recoveries on")).textContent).toBeTruthy();
+    expect(screen.queryByLabelText("Argo CD apps degraded or failing to sync")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Edit Android · Chrome" }));
+    fireEvent.click(screen.getByLabelText("Argo CD apps degraded or failing to sync"));
     await act(() => Promise.resolve());
     expect(calls).toContainEqual({ method: "PATCH", path: "/api/notify/devices/5", body: { sources: ["endpoint", "alert", "workflow"] } });
     fireEvent.change(screen.getByLabelText("Severity for Android · Chrome"), { target: { value: "critical" } });
@@ -199,7 +204,7 @@ describe("this device, once on", () => {
   it("notices it subscribed with an earlier key, and resubscribes keeping its preferences", async () => {
     const b = fakeBrowser({ subscribed: new Uint8Array([4, 9, 9]), permission: "granted", newEndpoint: `${ENDPOINT}-2` });
     devices = { publicKey: KEY, devices: [await thisDevice({ minSeverity: "critical" })] };
-    renderPage();
+    renderPage("settings");
     const old = b.state.sub!;
     fireEvent.click(await screen.findByRole("button", { name: "Turn on again" }));
     await vi.waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path === "/api/notify/devices")).toBe(true));
@@ -212,7 +217,9 @@ describe("this device, once on", () => {
     fakeBrowser({ subscribed: true, permission: "granted" });
     const all = ["endpoint", "alert", "argo", "workflow", "kuma", "proxmox", "network", "dns"] as const;
     devices = { publicKey: KEY, devices: [await thisDevice({ sources: [...all] })] };
-    renderPage();
+    renderPage("settings");
+    expect(await screen.findByText("Warnings and critical · every source · recoveries on")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Edit Android · Chrome" }));
     for (const label of ["Uptime Kuma monitors down, certificates expiring", "Proxmox guests not running, failed backups", "UniFi devices offline, WAN or internet trouble", "Pi-hole blocking switched off"]) {
       expect(((await screen.findByLabelText(label)) as HTMLInputElement).checked, label).toBe(true);
     }
@@ -224,14 +231,15 @@ describe("this device, once on", () => {
   it("won't uncheck a device's last source", async () => {
     fakeBrowser({ subscribed: true, permission: "granted" });
     devices = { publicKey: KEY, devices: [await thisDevice({ sources: ["alert"] })] };
-    renderPage();
-    expect(((await screen.findByLabelText("Alertmanager alerts")) as HTMLInputElement).disabled).toBe(true);
+    renderPage("settings");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Android · Chrome" }));
+    expect((screen.getByLabelText("Alertmanager alerts") as HTMLInputElement).disabled).toBe(true);
   });
 
   it("shows why a device went quiet", async () => {
     fakeBrowser();
     devices = { publicKey: KEY, devices: [await thisDevice({ label: "iPad · Safari", endpointHash: "other", lastError: "push service answered HTTP 403: BadJwtToken", lastErrorAt: Date.now() - 120_000 })] };
-    renderPage();
+    renderPage("settings");
     expect(await screen.findByText(/push service answered HTTP 403: BadJwtToken/)).toBeTruthy();
     expect(within(section("Devices")).queryByText("this device")).toBeNull();
   });
@@ -269,14 +277,19 @@ describe("the record", () => {
     expect(screen.queryByRole("button", { name: /Acknowledge all/ })).toBeNull();
   });
 
-  it("mutes one thing for an hour, and pauses everything", async () => {
+  it("mutes one thing for an hour", async () => {
     fakeBrowser();
     feed.open = [incident()];
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Mute 1 h" }));
     await act(() => Promise.resolve());
     expect(calls).toContainEqual({ method: "POST", path: "/api/notify/incidents/1/mute", body: { minutes: 60 } });
-    fireEvent.change(screen.getByLabelText("Pause all notifications"), { target: { value: "240" } });
+  });
+
+  it("pauses everything from Settings", async () => {
+    fakeBrowser();
+    renderPage("settings");
+    fireEvent.click(await screen.findByRole("button", { name: "Pause all notifications for 4 hours" }));
     await act(() => Promise.resolve());
     expect(calls).toContainEqual({ method: "POST", path: "/api/notify/pause", body: { minutes: 240 } });
   });
@@ -313,6 +326,41 @@ describe("the record", () => {
     renderPage();
     expect(within(await screen.findByRole("heading", { name: "Watching" }).then((h) => h.closest("section")!)).getByText("Immich is down")).toBeTruthy();
     expect(section("Resolved in the last 7 days").textContent).toContain("back up (HTTP 200) · lasted 12m");
+  });
+});
+
+describe("the page's layout", () => {
+  it("opens on Incidents, with the count of what's broken on the tab, and switches to Settings", async () => {
+    fakeBrowser();
+    feed.open = [incident(), incident({ id: 2, title: "Immich is down", key: "target:immich" })];
+    renderPage();
+    const incidents = screen.getByRole("tab", { name: /Incidents/ });
+    expect(incidents.getAttribute("aria-selected")).toBe("true");
+    await waitFor(() => expect(incidents.textContent).toBe("Incidents2"));
+    expect(screen.queryByRole("heading", { name: "Devices" })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+    expect(screen.getByRole("tab", { name: "Settings" }).getAttribute("aria-selected")).toBe("true");
+    expect(await screen.findByRole("heading", { name: "This device" })).toBeTruthy();
+    expect(screen.queryByText("Harbor is down")).toBeNull();
+  });
+
+  it("offers to turn this device on from the incident list too", async () => {
+    fakeBrowser();
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
+    expect(await screen.findByText("Notifications are on. A confirmation is on its way to this device.")).toBeTruthy();
+    // Once on, the prompt is gone.
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull());
+  });
+
+  it("shows the latest ten resolved, and the rest on request", async () => {
+    fakeBrowser();
+    feed.recent = Array.from({ length: 14 }, (_, n) => incident({ id: 100 + n, title: `Thing ${n} was down`, resolvedAt: Date.now() - n * 60_000, resolution: "back up" }));
+    renderPage();
+    await screen.findByText("Thing 0 was down");
+    expect(screen.queryByText("Thing 10 was down")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show all 14" }));
+    expect(screen.getByText("Thing 13 was down")).toBeTruthy();
   });
 });
 

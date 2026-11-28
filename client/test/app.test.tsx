@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -39,28 +39,47 @@ const renderStatus = () =>
     </MemoryRouter>,
   );
 
-const feed = (open: Partial<NotifyIncident>[] = []): IncidentFeed => ({ asOf: Date.now(), open: open as NotifyIncident[], pending: [], recent: [], mutes: [], feeds: [] });
-let incidents = feed();
+const fresh = () => [{ feed: "endpoint", checkedAt: Date.now() - 60_000, okAt: Date.now() - 60_000, error: null }];
+const feed = (open: Partial<NotifyIncident>[] = [], over: Partial<IncidentFeed> = {}): IncidentFeed => ({
+  asOf: Date.now(),
+  open: open.map((o, n) => ({ title: `Problem ${n + 1}`, severity: "critical", source: "endpoint", url: "/", firstSeenAt: Date.now() - 60_000, key: `k${o.id}`, ...o })) as NotifyIncident[],
+  pending: [],
+  recent: [],
+  mutes: [],
+  feeds: fresh(),
+  ...over,
+});
+let incidents: IncidentFeed | null = feed();
 
 beforeEach(() => {
   vi.mocked(reloadPage).mockClear();
   incidents = feed();
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (path: string) =>
-      path === "/api/me" ? Response.json({ email: "owner@example.com" }) : path === "/api/notify/incidents" ? Response.json(incidents) : Response.json(summary()),
-    ),
+    vi.fn(async (path: string) => {
+      if (path === "/api/me") return Response.json({ email: "owner@example.com" });
+      if (path === "/api/notify/incidents") return incidents ? Response.json(incidents) : Response.json({ error: "D1 unavailable" }, { status: 502 });
+      if (path === "/api/notify/devices") return Response.json({ publicKey: "BAEC", devices: [] });
+      if (path === "/api/status") return Response.json(summary());
+      if (path.startsWith("/api/notify/")) return Response.json({ ok: true, open: 0 });
+      // Other pages, which these tests only navigate through.
+      return Response.json({ error: "not in this test" }, { status: 503 });
+    }),
   );
 });
 
-async function renderApp() {
+async function renderApp(at = "/") {
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[at]}>
       <App />
     </MemoryRouter>,
   );
   await screen.findByText("owner@example.com");
 }
+
+/** The top bar's pill: "Notifications: 3 problems, 2 to acknowledge". */
+const pill = () => screen.getByRole("button", { name: /^Notifications:/ });
+const bottomBar = () => document.querySelector<HTMLElement>(".bottombar")!;
 
 const pageshow = (persisted: boolean) => Object.assign(new Event("pageshow"), { persisted });
 
@@ -83,6 +102,14 @@ describe("App", () => {
     dialog.remove();
   });
 
+  it("doesn't hold a reload back for an open navigation sheet, which holds nothing typed", async () => {
+    await renderApp();
+    fireEvent.click(within(bottomBar()).getByRole("button", { name: "More" }));
+    expect(document.querySelector("dialog.sheet[open]")).not.toBeNull();
+    act(() => void window.dispatchEvent(new CustomEvent(NEW_BUILD_EVENT, { detail: "newer" })));
+    expect(reloadPage).toHaveBeenCalledTimes(1);
+  });
+
   it("reloads a page restored from the back/forward cache, and only that", async () => {
     await renderApp();
     act(() => void window.dispatchEvent(pageshow(false)));
@@ -92,65 +119,124 @@ describe("App", () => {
   });
 });
 
-describe("Notifications tab", () => {
-  it("counts open incidents nobody has acknowledged", async () => {
-    incidents = feed([
-      { id: 1, ackedAt: null },
-      { id: 2, ackedAt: 1 },
-      { id: 3, ackedAt: null },
-    ]);
-    await renderApp();
-    const tab = screen.getByRole("link", { name: /Notifications/ });
-    expect((await within(tab).findByLabelText("2 open")).textContent).toBe("2");
+describe("Is anything broken, on every page", () => {
+  it("says All clear only when every feed was read lately and nothing is open", async () => {
+    await renderApp("/proxmox");
+    await waitFor(() => expect(pill().getAttribute("aria-label")).toBe("Notifications: All clear"));
+    expect(pill().className).toContain("health-good");
+    expect(pill().querySelector(".tab-count")).toBeNull();
   });
 
-  it("shows no count when nothing is open", async () => {
+  it("counts what's broken, acknowledged or not, and badges what still wants acknowledging", async () => {
+    incidents = feed([
+      { id: 1, ackedAt: null, severity: "warning" },
+      { id: 2, ackedAt: 1, severity: "critical" },
+      { id: 3, ackedAt: null, severity: "warning" },
+    ]);
+    await renderApp("/argo");
+    await waitFor(() => expect(pill().getAttribute("aria-label")).toBe("Notifications: 3 problems, 2 to acknowledge"));
+    // The worst one sets the colour, acknowledged or not: it's still broken.
+    expect(pill().className).toContain("health-bad");
+    expect(pill().querySelector(".tab-count")!.textContent).toBe("2");
+    expect(document.title).toBe("(3) hdctl");
+  });
+
+  it("says Unknown, never All clear, when it can't read the incidents", async () => {
+    incidents = null;
     await renderApp();
-    await act(() => Promise.resolve());
-    expect(screen.getByRole("link", { name: "Notifications" }).querySelector(".tab-count")).toBeNull();
+    await waitFor(() => expect(pill().getAttribute("aria-label")).toBe("Notifications: Unknown"));
+    expect(pill().className).toContain("health-muted");
+  });
+
+  it("names a feed it can't read rather than calling it fine", async () => {
+    incidents = feed([], { feeds: [...fresh(), { feed: "alert", checkedAt: Date.now() - 30_000, okAt: null, error: "Alertmanager: HTTP 503" }] });
+    await renderApp();
+    await waitFor(() => expect(pill().getAttribute("aria-label")).toBe("Notifications: Can't see Alertmanager"));
+  });
+
+  it("opens the panel with what's broken, acts there, and gets out of the way when you go to one", async () => {
+    incidents = feed([{ id: 7, title: "Harbor is down", url: "/proxmox", ackedAt: null }]);
+    await renderApp("/argo");
+    await waitFor(() => expect(pill().getAttribute("aria-label")).toContain("1 problem"));
+    fireEvent.click(pill());
+    const panel = screen.getByRole("dialog", { name: "Notifications" });
+    expect(panel.hasAttribute("open")).toBe(true);
+    expect(within(panel).getByText("History, devices and settings").closest("a")!.getAttribute("href")).toBe("/notifications");
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Acknowledge" }));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([p, init]) => p === "/api/notify/incidents/7/ack" && init?.method === "POST")).toBe(true));
+
+    fireEvent.click(within(panel).getByRole("link", { name: "Harbor is down" }));
+    await waitFor(() => expect(panel.hasAttribute("open")).toBe(false));
+    expect(document.querySelector(".tab-active")!.textContent).toBe("Proxmox");
   });
 });
 
-describe("Tab bar", () => {
-  // jsdom has no layout: give the bar a phone's width (360 px) and nine tabs' worth of content (687 px).
-  function phoneLayout() {
-    const box = (left: number, width: number) => ({ left, width, right: left + width, top: 0, bottom: 48, height: 48, x: left, y: 0, toJSON: () => ({}) });
-    const isBar = (el: Element) => el.classList.contains("tabs");
-    return [
-      vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) { return isBar(this) ? 687 : 0; }),
-      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return isBar(this) ? 360 : 0; }),
-      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-        // "Pull requests" sits at 510-613 px before the bar scrolls.
-        if (isBar(this)) return box(0, 360) as DOMRect;
-        const scroll = this.parentElement?.scrollLeft ?? 0;
-        return box(510 - scroll, 103) as DOMRect;
-      }),
-    ];
-  }
+describe("Status page verdict", () => {
+  it("leads with the answer and lists what's broken, each a link to its page", async () => {
+    incidents = feed([
+      { id: 1, title: "Harbor is down", url: "/", ackedAt: null },
+      { id: 2, title: "immich is degraded in Argo CD", url: "/argo", source: "argo", severity: "warning", ackedAt: 1 },
+    ]);
+    await renderApp();
+    const verdict = await screen.findByRole("region", { name: "Is anything broken?" });
+    await waitFor(() => expect(verdict.textContent).toContain("2 problems"));
+    expect(verdict.textContent).toContain("1 not acknowledged yet");
+    expect(within(verdict).getByRole("link", { name: "immich is degraded in Argo CD" }).getAttribute("href")).toBe("/argo");
+    fireEvent.click(within(verdict).getByRole("button", { name: "Review" }));
+    expect(screen.getByRole("dialog", { name: "Notifications" }).hasAttribute("open")).toBe(true);
+  });
 
-  it("scrolls the current page's tab into view and fades only the edges with more tabs past them", async () => {
-    const spies = phoneLayout();
-    try {
-      render(
-        <MemoryRouter initialEntries={["/pulls"]}>
-          <App />
-        </MemoryRouter>,
-      );
-      const bar = document.querySelector<HTMLElement>(".tabs")!;
-      expect(bar.querySelector(".tab-active")?.textContent).toBe("Pull requests");
-      // Centred: 510 + 103 / 2 - 180.
-      expect(bar.scrollLeft).toBeCloseTo(381.5);
-      act(() => void bar.dispatchEvent(new Event("scroll")));
-      expect(bar.hasAttribute("data-more-left")).toBe(true);
-      expect(bar.hasAttribute("data-more-right")).toBe(false);
+  it("says All clear when it is", async () => {
+    await renderApp();
+    const verdict = await screen.findByRole("region", { name: "Is anything broken?" });
+    await waitFor(() => expect(verdict.textContent).toContain("All clear"));
+    expect(verdict.textContent).toContain("Nothing broken in anything hdctl watches");
+  });
+});
 
-      bar.scrollLeft = 0;
-      act(() => void bar.dispatchEvent(new Event("scroll")));
-      expect(bar.hasAttribute("data-more-left")).toBe(false);
-      expect(bar.hasAttribute("data-more-right")).toBe(true);
-    } finally {
-      spies.forEach((s) => s.mockRestore());
-    }
+describe("Getting around on a phone", () => {
+  it("has Status, three pinned pages and More in the bottom bar", async () => {
+    await renderApp();
+    expect([...bottomBar().querySelectorAll(".bottom-item")].map((e) => e.textContent)).toEqual(["Status", "Argo CD", "Proxmox", "PRs", "More"]);
+    expect(within(bottomBar()).getByRole("link", { name: "Status" }).className).toContain("bottom-active");
+  });
+
+  it("lights More on a page that isn't in the bar, and More lists every page", async () => {
+    await renderApp("/dns");
+    const more = within(bottomBar()).getByRole("button", { name: "More" });
+    expect(more.className).toContain("bottom-active");
+    fireEvent.click(more);
+    const sheet = screen.getByRole("dialog", { name: "All pages" });
+    const tiles = within(sheet).getAllByRole("link");
+    expect(tiles.map((t) => t.textContent)).toEqual(["Status", "Metrics", "Argo CD", "Proxmox", "UniFi", "DNS", "Uptime", "Actions", "Pull requests", "Notifications", "Audit"]);
+    expect(within(sheet).getByRole("link", { name: "DNS" }).className).toContain("page-tile-active");
+    fireEvent.click(within(sheet).getByRole("link", { name: "Audit" }));
+    await waitFor(() => expect(sheet.hasAttribute("open")).toBe(false));
+    expect(document.querySelector(".tab-active")!.textContent).toBe("Audit");
+  });
+
+  it("lets you choose the bar's three, keeps the choice on this device, and holds Status in place", async () => {
+    await renderApp();
+    fireEvent.click(within(bottomBar()).getByRole("button", { name: "More" }));
+    const sheet = screen.getByRole("dialog", { name: "All pages" });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Edit tab bar" }));
+    expect((within(sheet).getByRole("button", { name: "Unpin Status" }) as HTMLButtonElement).disabled).toBe(true);
+    // Full: a fourth can't be added until one comes off.
+    expect((within(sheet).getByRole("button", { name: "Pin UniFi" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(sheet).getByRole("button", { name: "Unpin Proxmox" }));
+    fireEvent.click(within(sheet).getByRole("button", { name: "Pin UniFi" }));
+    expect([...bottomBar().querySelectorAll(".bottom-item")].map((e) => e.textContent)).toEqual(["Status", "Argo CD", "PRs", "UniFi", "More"]);
+    expect(JSON.parse(localStorage.getItem("hdctl:tabbar")!)).toEqual(["/argo", "/pulls", "/unifi"]);
+
+    fireEvent.click(within(sheet).getByRole("button", { name: "Reset" }));
+    expect([...bottomBar().querySelectorAll(".bottom-item")].map((e) => e.textContent)).toEqual(["Status", "Argo CD", "Proxmox", "PRs", "More"]);
+  });
+
+  it("ignores a saved choice it doesn't recognise", async () => {
+    localStorage.setItem("hdctl:tabbar", JSON.stringify(["/", "/nope", 4, "/audit"]));
+    await renderApp();
+    expect([...bottomBar().querySelectorAll(".bottom-item")].map((e) => e.textContent)).toEqual(["Status", "Audit", "More"]);
   });
 });
 
