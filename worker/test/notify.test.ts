@@ -55,12 +55,16 @@ const json = (method: string, body?: unknown): RequestInit => ({
 
 type Device = FakeDevice & { id: number };
 
+/**
+ * Turn a device on. A new device takes outages (critical) only; most of these
+ * tests are about warnings too, so it takes warnings unless `prefs` say otherwise.
+ */
 async function enable(t: TestEnv, name = "phone", prefs?: Record<string, unknown>): Promise<Device> {
   const device = await fakeDevice(name);
   const res = await action(t.env, "/api/notify/devices", { subscription: device.subscription, label: name });
   expect(res.status, await res.clone().text()).toBe(200);
   const { device: row } = (await res.json()) as { device: { id: number } };
-  if (prefs) expect((await call(t.env, `/api/notify/devices/${row.id}`, json("PATCH", prefs))).status).toBe(200);
+  expect((await call(t.env, `/api/notify/devices/${row.id}`, json("PATCH", { minSeverity: "warning", ...prefs }))).status).toBe(200);
   return { ...device, id: row.id };
 }
 
@@ -549,7 +553,7 @@ describe("the devices API", () => {
     const t = await setup();
     const phone = await fakeDevice("phone", "web.push.apple.com");
     const res = await action(t.env, "/api/notify/devices", { subscription: phone.subscription, label: "iPhone · Safari" });
-    expect(await res.json()).toMatchObject({ created: true, confirmation: { ok: true }, device: { label: "iPhone · Safari", service: "Apple", minSeverity: "warning", recoveries: true } });
+    expect(await res.json()).toMatchObject({ created: true, confirmation: { ok: true }, device: { label: "iPhone · Safari", service: "Apple", minSeverity: "critical", recoveries: true } });
     expect(await received(t, phone)).toMatchObject([{ kind: "test", tag: "hdctl:test", body: expect.stringContaining("Notifications are on for iPhone · Safari") }]);
 
     const list = await (await call(t.env, "/api/notify/devices")).json();
@@ -825,5 +829,32 @@ describe("triage", () => {
     expect((await call(t.env, `/api/notify/devices/${phone.id}`, json("PATCH", { quietNoise: "yes" }))).status).toBe(400);
     const res = await call(t.env, `/api/notify/devices/${phone.id}`, json("PATCH", { quietNoise: false }));
     expect(await res.json()).toMatchObject({ quietNoise: false });
+  });
+});
+
+describe("outages only, by default", () => {
+  it("pushes a new device what's down, not warnings, and lets it take warnings too", async () => {
+    const alert = (fp: string, severity: string) => ({
+      fingerprint: fp,
+      labels: { alertname: `${severity}-thing`, severity },
+      annotations: { summary: "s" },
+      startsAt: "2026-11-07T11:00:00Z",
+      status: { silencedBy: [] as string[], inhibitedBy: [] as string[] },
+    });
+    const t = await setup({
+      upstream: allBut(["alertmanager"], (tg, req) => (new URL(req.url).pathname === "/api/v2/alerts" ? Response.json([alert("w", "warning"), alert("c", "critical")]) : healthy(tg, req))),
+    });
+    const device = await fakeDevice("phone");
+    const res = await action(t.env, "/api/notify/devices", { subscription: device.subscription, label: "phone" });
+    const { device: row } = (await res.json()) as { device: { id: number; minSeverity: string } };
+    expect(row.minSeverity).toBe("critical");
+    await tick(t);
+    expect((await alarms(t, device)).map((p) => p.title)).toEqual(["critical-thing"]);
+
+    // Taking warnings again is the device's own choice.
+    expect((await call(t.env, `/api/notify/devices/${row.id}`, json("PATCH", { minSeverity: "warning" }))).status).toBe(200);
+    t.setUpstream(allBut(["alertmanager"], (tg, req) => (new URL(req.url).pathname === "/api/v2/alerts" ? Response.json([alert("w", "warning"), alert("c", "critical"), alert("w2", "warning")]) : healthy(tg, req))));
+    await tick(t);
+    expect((await alarms(t, device)).map((p) => p.title)).toEqual(["critical-thing", "warning-thing"]);
   });
 });

@@ -106,7 +106,7 @@ export async function registerDevice(env: Env, who: Identity, body: { subscripti
      ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, updated_at = excluded.updated_at
      RETURNING *`,
   )
-    .bind(keys.endpoint, keys.p256dh, keys.auth, who.email, old?.label ?? label, old?.sources ?? SOURCES.join(","), old?.min_severity ?? "warning", old?.recoveries ?? 1, now, old?.quiet_noise ?? 1)
+    .bind(keys.endpoint, keys.p256dh, keys.auth, who.email, old?.label ?? label, old?.sources ?? SOURCES.join(","), old?.min_severity ?? "critical", old?.recoveries ?? 1, now, old?.quiet_noise ?? 1)
     .first<SubscriptionRow>();
   if (old) {
     await env.DB.batch([

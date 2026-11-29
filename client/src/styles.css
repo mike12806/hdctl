@@ -593,3 +593,4 @@ p { margin: 0 0 0.75rem; }
 .triage-noise { color: var(--info); background: var(--info-bg); }
 .triage-group { color: var(--warn); background: var(--warn-bg); }
 .triage-label { display: inline-block; min-width: 3.2em; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.prefs-help { flex-basis: 100%; }

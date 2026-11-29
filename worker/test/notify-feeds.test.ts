@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { action, cron, healthy, testEnv, type Internet, type TestEnv, type Upstream } from "./helpers/worker";
+import { ORIGIN, action, call, cron, healthy, testEnv, type Internet, type TestEnv, type Upstream } from "./helpers/worker";
 import { fakeDevice, vapidKeys, type FakeDevice } from "./helpers/push";
 import { TARGETS } from "../src/targets";
 import type { Env } from "../src/env";
@@ -148,7 +148,11 @@ async function tick(t: TestEnv, times = 1) {
 async function setup(upstream: Upstream, vars: Partial<Env>) {
   const t = testEnv({ upstream, internet: accept, vars: { ...(await vapidKeys()), ...vars } });
   const phone = await fakeDevice();
-  expect((await action(t.env, "/api/notify/devices", { subscription: phone.subscription, label: "phone" })).status).toBe(200);
+  const res = await action(t.env, "/api/notify/devices", { subscription: phone.subscription, label: "phone" });
+  expect(res.status).toBe(200);
+  // These tests are about what each feed reports, warnings included; a new device takes outages only.
+  const { device } = (await res.json()) as { device: { id: number } };
+  expect((await call(t.env, `/api/notify/devices/${device.id}`, { method: "PATCH", headers: { "X-Hdctl": "1", Origin: ORIGIN, "Content-Type": "application/json" }, body: JSON.stringify({ minSeverity: "warning" }) })).status).toBe(200);
   return { t, phone };
 }
 
@@ -216,7 +220,7 @@ describe("Proxmox guests, end to end", () => {
     expect(await alarms(t, phone)).toEqual([]);
     await tick(t);
     expect((await alarms(t, phone)).map((p) => [p.tag, p.severity, p.title, p.body])).toEqual([
-      ["hdctl:pve:pve4:101", "warning", "k3s-1 isn't running", "VM 101 on pve4 is stopped, and it's set to start at boot."],
+      ["hdctl:pve:pve4:101", "critical", "k3s-1 isn't running", "VM 101 on pve4 is stopped, and it's set to start at boot."],
     ]);
     const configs = t.calls.filter((c) => c.path.endsWith("/config")).map((c) => c.path);
     expect(new Set(configs)).toEqual(new Set(["/api2/json/nodes/pve/qemu/101/config", "/api2/json/nodes/pve/lxc/102/config"]));

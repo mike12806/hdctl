@@ -123,7 +123,12 @@ feed what is wrong, each from its own system of record:
 | DNS | Each Pi-hole's own API, every 10 minutes | Blocking switched off across two reads (ten to twenty minutes: longer than a "disable for 5 minutes") |
 
 What each device hears about is its own choice (feeds, minimum severity,
-recoveries), set on the Notifications page's Settings tab.
+recoveries), set on the Notifications page's Settings tab. By default a
+device is pushed **outages only**: critical, meaning something is down or
+unreachable (an endpoint, a Kuma monitor, a Proxmox guest that should be
+running, the gateway or a switch, the WAN or internet, an invalid
+certificate, a critical alert). Warnings are still recorded, listed and
+counted by the "is anything broken" light; a device can take them too.
 
 **At a glance.** The same incidents answer "is anything broken?" on every
 page: a pill in the top bar says **All clear**, **3 problems** (coloured by

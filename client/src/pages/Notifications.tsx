@@ -20,10 +20,19 @@ const SOURCES: { id: NotifySource; label: string }[] = [
   { id: "network", label: "UniFi devices offline, WAN or internet trouble" },
   { id: "dns", label: "Pi-hole blocking switched off" },
 ];
-const SEVERITY_CHOICE: { id: NotifySeverity; label: string }[] = [
-  { id: "critical", label: "Critical only" },
-  { id: "warning", label: "Warnings and critical" },
-  { id: "info", label: "Everything, info included" },
+/** Critical is what's down or unreachable: an outage. A device takes outages only unless it asks for more. */
+const SEVERITY_CHOICE: { id: NotifySeverity; label: string; help: string }[] = [
+  {
+    id: "critical",
+    label: "Outages only",
+    help: "Something down or unreachable: an endpoint, a Kuma monitor, a Proxmox guest that should be running, the gateway or a switch, the WAN or internet; an invalid certificate; a critical alert. Everything else is still listed here, just not pushed.",
+  },
+  {
+    id: "warning",
+    label: "Outages and warnings",
+    help: "Also degraded endpoints, Argo CD apps, failed workflows and backups, access points offline, Pi-hole not blocking, and warning alerts.",
+  },
+  { id: "info", label: "Everything, info included", help: "Also info alerts." },
 ];
 const RESOLVED_SHOWN = 10;
 
@@ -409,6 +418,7 @@ function Prefs({ device, onChange }: { device: Device; onChange: (p: Partial<Pic
             </option>
           ))}
         </select>
+        <span className="muted small prefs-help">{SEVERITY_CHOICE.find((c) => c.id === device.minSeverity)?.help}</span>
         <label className="toggle">
           <input type="checkbox" checked={device.recoveries} onChange={() => onChange({ recoveries: !device.recoveries })} />
           Tell me when it&apos;s resolved
