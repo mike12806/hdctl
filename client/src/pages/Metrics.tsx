@@ -95,6 +95,7 @@ function Alerts({ alerts, now }: { alerts: Alert[]; now: number }) {
 const PROBLEM: Record<string, { tone: Tone; label: string }> = {
   waiting: { tone: "bad", label: "container" },
   failedJob: { tone: "bad", label: "job" },
+  failedCronJob: { tone: "bad", label: "cronjob" },
   notReady: { tone: "warn", label: "pod" },
   pending: { tone: "warn", label: "pod" },
   deployment: { tone: "warn", label: "deployment" },

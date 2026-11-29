@@ -14,7 +14,7 @@ lab.
 | Page | What it shows | What it can do |
 |---|---|---|
 | **Status** | Every endpoint probed live: state, latency, HTTP code; a 2-hour history strip and 24-hour uptime from checks recorded every 2 minutes. Vault nodes report active / standby / sealed | Refresh |
-| **Metrics** | From Prometheus and Alertmanager: firing alerts, unhealthy workloads, per-machine CPU/RAM/disk/load, the fullest volumes, scrape targets that are down | Read only |
+| **Metrics** | From Prometheus and Alertmanager: firing alerts, unhealthy workloads (a CronJob counts as failing only until a later run succeeds), per-machine CPU/RAM/disk/load, the fullest volumes, scrape targets that are down | Read only |
 | **DNS** | From each Pi-hole's own API (one short login session per read, closed after): blocking on/off, queries, blocked and clients over the last 24 hours. A Pi-hole that fails shows its error and no numbers | Read only |
 | **Argo CD** | Every Application's health, sync state and last operation | Refresh, sync (never prunes) |
 | **Proxmox** | Each host's CPU/RAM/uptime and every VM and container | Start, shut down, reboot |
