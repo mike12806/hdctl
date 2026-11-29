@@ -14,10 +14,16 @@ describe("health", () => {
     expect(health(feed(), null, NOW)).toMatchObject({ tone: "good", label: "All clear", problems: 0 });
   });
 
-  it("counts problems, acknowledged ones included, coloured by the worst", () => {
+  it("counts problems, cleared ones included, coloured by the worst", () => {
     const h = health(feed({ open: [open({ id: 1 }), open({ id: 2, severity: "critical", ackedAt: NOW })] }), null, NOW);
     expect(h).toMatchObject({ tone: "bad", label: "2 problems", problems: 2, unacked: 1 });
+    expect(h.quiet).toBeFalsy();
     expect(health(feed({ open: [open({ severity: "info" })] }), null, NOW)).toMatchObject({ tone: "info", label: "1 problem" });
+  });
+
+  it("stays coloured once everything is cleared, since clearing doesn't fix anything", () => {
+    const h = health(feed({ open: [open({ id: 1, ackedAt: NOW }), open({ id: 2, severity: "critical", ackedAt: NOW })] }), null, NOW);
+    expect(h).toMatchObject({ tone: "bad", label: "2 still broken", problems: 2, unacked: 0, quiet: true });
   });
 
   it("is Unknown when the incidents can't be read, and only Checking while they load", () => {

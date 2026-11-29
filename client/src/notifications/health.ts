@@ -41,10 +41,12 @@ export interface Health {
   label: string;
   /** A sentence, for a title or the Status page. */
   detail: string;
-  /** Open incidents, acknowledged or not: still broken either way. */
+  /** Open incidents, cleared or not: still broken either way. */
   problems: number;
-  /** Open and not acknowledged: what still wants someone's attention. */
+  /** Open and not cleared: what still wants someone's attention (the bell's badge). */
   unacked: number;
+  /** Broken, but every one of them cleared: shown calmer, never as fine. */
+  quiet?: boolean;
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -60,8 +62,10 @@ export function health(feed: IncidentFeed | null, error: unknown, now: number): 
   const evaluated = feed.feeds.some((f) => FEEDS[f.feed]);
   if (open.length) {
     const worst = open.reduce((w, i) => (RANK[i.severity] > RANK[w] ? i.severity : w), open[0]!.severity);
-    const titles = open.slice(0, 3).map((i) => i.title).join("; ");
-    return { tone: SEVERITY_TONE[worst], label: plural(open.length, "problem"), detail: `${titles}${open.length > 3 ? ` and ${open.length - 3} more` : ""}.`, problems: open.length, unacked };
+    const titles = `${open.slice(0, 3).map((i) => i.title).join("; ")}${open.length > 3 ? ` and ${open.length - 3} more` : ""}.`;
+    // Clearing silences the alerts; it doesn't fix anything, so the light stays on, calmer.
+    if (!unacked) return { tone: SEVERITY_TONE[worst], label: `${open.length} still broken`, detail: `Cleared, not fixed yet: ${titles}`, problems: open.length, unacked, quiet: true };
+    return { tone: SEVERITY_TONE[worst], label: plural(open.length, "problem"), detail: titles, problems: open.length, unacked };
   }
   if (!evaluated) return { tone: "muted", label: "Not checked yet", detail: "hdctl hasn't evaluated anything yet.", problems: 0, unacked };
   if (blind.length)

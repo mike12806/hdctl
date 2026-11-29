@@ -22,7 +22,7 @@ lab.
 | **Uptime** | Pushed live from Uptime Kuma's own API as Kuma checks: every monitor's status, last 60 checks, response time, 24 h and 30 d uptime, certificate expiry, and recent status changes, problems first. The Status page opens with a summary | Read only |
 | **Actions** | Recent runs and every active workflow, from GitHub Actions (every repository the GitHub account owns) and Gitea Actions (every repository on the Gitea instance), side by side | Run any `workflow_dispatch` workflow, with a form built from its inputs |
 | **Pull requests** | Every open pull request on GitHub (the account's repositories) and Gitea, with checks, conflicts, drafts and reviews | Merge (the repository's own method, pinned to the head commit shown), close |
-| **Notifications** | What hdctl found wrong and pushed to your devices: open incidents (problems first), what it's still watching before telling anyone, the last week's resolved ones, and how current each feed's evaluation is. Every device that turned notifications on, with its last delivery or the push service's last refusal | Turn notifications on or off for this device, send a test, choose per device what to hear about; acknowledge, mute one thing, pause everything |
+| **Notifications** | What hdctl found wrong and pushed to your devices: open incidents (problems first), what it's still watching before telling anyone, the last week's resolved ones, and how current each feed's evaluation is. Every device that turned notifications on, with its last delivery or the push service's last refusal | Turn notifications on or off for this device, send a test, choose per device what to hear about; clear (one or all), mute one thing, pause everything |
 | **Audit** | Every action above: who, what, when, outcome | Read only |
 
 > hdctl is built for one specific home lab, and its config (hostnames, IPs,
@@ -127,8 +127,9 @@ recoveries), set on the Notifications page's Settings tab.
 
 **At a glance.** The same incidents answer "is anything broken?" on every
 page: a pill in the top bar says **All clear**, **3 problems** (coloured by
-the worst) or **Unknown**, with a bell counting what's still unacknowledged;
-a tap opens a panel to acknowledge or mute from wherever you are. The Status
+the worst) or **Unknown**, with a bell counting what's new; a tap opens a
+panel to clear alerts (one, or all) from wherever you are. Once everything is
+cleared but not yet fixed, it stays coloured, calmer: **2 still broken**. The Status
 page leads with the same verdict and lists what's broken, and the browser tab
 reads "(3) hdctl". "All clear" is only said when it's known: a feed that
 couldn't be read, or hasn't been evaluated for two of its intervals, makes it
@@ -137,7 +138,7 @@ couldn't be read, or hasn't been evaluated for two of its intervals, makes it
 - **One notification per thing, replaced, not stacked.** Each push carries a
   tag per thing (`hdctl:target:harbor`), so its recovery ("Resolved: Harbor,
   back up after 12 min") replaces the alarm on the lock screen, silently. A
-  rise in severity (degraded → down) is pushed again, unless acknowledged.
+  rise in severity (degraded → down) is pushed again, unless cleared.
   Recoveries go only for alarms that actually went out.
 - **Recoveries don't pile up.** Opening hdctl clears every "Resolved"
   notification from that device (the page shows them), and any new push
@@ -148,11 +149,14 @@ couldn't be read, or hasn't been evaluated for two of its intervals, makes it
   next one about the same thing, and its time is when it happened, not when
   it arrived. Urgency follows severity, so critical wakes a phone in battery
   saver.
-- **Acknowledge, mute, pause.** From the notification itself (desktop and
-  Android; iOS opens the page): acknowledging stops escalations, drops it
-  from the badge, and takes it off your other devices the next time they
-  open hdctl. Muting holds every push about one thing; pausing, about
-  everything. Both are still recorded.
+- **Clear, mute, pause.** **Clear** (the API's "acknowledge") is the one
+  button for "I've seen it": from the notification itself (desktop and
+  Android; iOS opens the page), the bell's panel, or **Clear all**. It stops
+  reminders and escalations, drops it from the badge, and takes it off your
+  other devices the next time they open hdctl. It stays listed as still
+  broken until it's fixed; if it recovers and breaks again, that's a new
+  alert. Muting holds every push about one thing for an hour, even a new
+  one; pausing, about everything. Both are still recorded.
 - **Exactly once.** Every transition (opened, escalated, resolved) is claimed
   by the one statement that makes it, so overlapping cron runs push once.
   A push service that answers 5xx or 429 is retried on later runs, while

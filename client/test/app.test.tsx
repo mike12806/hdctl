@@ -77,7 +77,7 @@ async function renderApp(at = "/") {
   await screen.findByText("owner@example.com");
 }
 
-/** The top bar's pill: "Notifications: 3 problems, 2 to acknowledge". */
+/** The top bar's pill: "Notifications: 3 problems, 2 new". */
 const pill = () => screen.getByRole("button", { name: /^Notifications:/ });
 const bottomBar = () => document.querySelector<HTMLElement>(".bottombar")!;
 
@@ -127,18 +127,30 @@ describe("Is anything broken, on every page", () => {
     expect(pill().querySelector(".tab-count")).toBeNull();
   });
 
-  it("counts what's broken, acknowledged or not, and badges what still wants acknowledging", async () => {
+  it("counts what's broken, cleared or not, and badges what's new", async () => {
     incidents = feed([
       { id: 1, ackedAt: null, severity: "warning" },
       { id: 2, ackedAt: 1, severity: "critical" },
       { id: 3, ackedAt: null, severity: "warning" },
     ]);
     await renderApp("/argo");
-    await waitFor(() => expect(pill().getAttribute("aria-label")).toBe("Notifications: 3 problems, 2 to acknowledge"));
-    // The worst one sets the colour, acknowledged or not: it's still broken.
+    await waitFor(() => expect(pill().getAttribute("aria-label")).toBe("Notifications: 3 problems, 2 new"));
+    // The worst one sets the colour, cleared or not: it's still broken.
     expect(pill().className).toContain("health-bad");
     expect(pill().querySelector(".tab-count")!.textContent).toBe("2");
     expect(document.title).toBe("(3) hdctl");
+  });
+
+  it("stays honest once everything's cleared: still broken, calmer, no badge", async () => {
+    incidents = feed([
+      { id: 1, ackedAt: 1, severity: "critical" },
+      { id: 2, ackedAt: 1, severity: "warning" },
+    ]);
+    await renderApp();
+    await waitFor(() => expect(pill().getAttribute("aria-label")).toBe("Notifications: 2 still broken"));
+    expect(pill().className).toContain("health-bad");
+    expect(pill().className).toContain("health-quiet");
+    expect(pill().querySelector(".tab-count")).toBeNull();
   });
 
   it("says Unknown, never All clear, when it can't read the incidents", async () => {
@@ -163,7 +175,9 @@ describe("Is anything broken, on every page", () => {
     expect(panel.hasAttribute("open")).toBe(true);
     expect(within(panel).getByText("History, devices and settings").closest("a")!.getAttribute("href")).toBe("/notifications");
 
-    fireEvent.click(within(panel).getByRole("button", { name: "Acknowledge" }));
+    // One button per alert, and no Mute here: the panel is for clearing.
+    expect(within(panel).queryByRole("button", { name: "Mute 1 h" })).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "Clear" }));
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([p, init]) => p === "/api/notify/incidents/7/ack" && init?.method === "POST")).toBe(true));
 
     fireEvent.click(within(panel).getByRole("link", { name: "Harbor is down" }));
@@ -181,7 +195,7 @@ describe("Status page verdict", () => {
     await renderApp();
     const verdict = await screen.findByRole("region", { name: "Is anything broken?" });
     await waitFor(() => expect(verdict.textContent).toContain("2 problems"));
-    expect(verdict.textContent).toContain("1 not acknowledged yet");
+    expect(verdict.textContent).toContain("1 new");
     expect(within(verdict).getByRole("link", { name: "immich is degraded in Argo CD" }).getAttribute("href")).toBe("/argo");
     fireEvent.click(within(verdict).getByRole("button", { name: "Review" }));
     expect(screen.getByRole("dialog", { name: "Notifications" }).hasAttribute("open")).toBe(true);

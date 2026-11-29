@@ -7,7 +7,7 @@ import { Sheet } from "../nav";
 import { TurnOnPrompt, useDevices, useThisDevice } from "./device";
 import { live, useIncidentFeed } from "./feed";
 import { FEEDS, blindSpots, health } from "./health";
-import { AckAll, IncidentCard, PauseControl, PAUSES, byUrgency, useFeedAction } from "./ui";
+import { ClearAll, ClearedList, IncidentCard, PauseControl, PAUSES, splitOpen, useFeedAction } from "./ui";
 
 /** Opens the panel from anywhere in the app (the Status page's verdict). Null outside the shell. */
 export const PanelOpener = createContext<(() => void) | null>(null);
@@ -15,8 +15,8 @@ export const useOpenPanel = () => useContext(PanelOpener);
 
 /**
  * The top bar's answer to "is anything broken?", on every page: a dot and a
- * few words (All clear, 3 problems, Unknown), and the bell with how many
- * still want acknowledging. A tap opens the panel with what's wrong.
+ * few words (All clear, 3 problems, 2 still broken, Unknown), and the bell
+ * with how many are new (not cleared). A tap opens the panel with what's wrong.
  */
 export function HealthButton({ onOpen, open }: { onOpen: () => void; open: boolean }) {
   const feed = useIncidentFeed();
@@ -27,14 +27,14 @@ export function HealthButton({ onOpen, open }: { onOpen: () => void; open: boole
   return (
     <button
       type="button"
-      className={`health health-${h.tone}`}
+      className={`health health-${h.tone}${h.quiet ? " health-quiet" : ""}`}
       onClick={onOpen}
       aria-haspopup="dialog"
       aria-expanded={open}
-      aria-label={`Notifications: ${h.label}${unacked ? `, ${unacked} to acknowledge` : ""}${paused ? ", paused" : ""}`}
+      aria-label={`Notifications: ${h.label}${unacked ? `, ${unacked} new` : ""}${paused ? ", paused" : ""}`}
       title={h.detail}
     >
-      <span className={`dot dot-${h.tone}${h.tone === "bad" ? " dot-pulse" : ""}`} aria-hidden />
+      <span className={`dot dot-${h.tone}${h.tone === "bad" && !h.quiet ? " dot-pulse" : ""}`} aria-hidden />
       <span className="health-label">{h.label}</span>
       <span className="health-bell">
         {paused ? <BellOffIcon size={18} /> : <BellIcon size={18} />}
@@ -67,15 +67,15 @@ function PanelBody({ onClose }: { onClose: () => void }) {
   const h = health(data, feed.error, now);
   const paused = data?.mutes.find((m) => m.key === "*") ?? null;
   const blind = data ? blindSpots(data, now) : [];
-  const open = data ? [...data.open].sort(byUrgency) : [];
+  const { fresh, cleared } = splitOpen(data?.open ?? []);
 
   return (
     <div className="panel">
-      <div className={`verdict verdict-${h.tone}`}>
+      <div className={`verdict verdict-${h.tone}${h.quiet ? " verdict-quiet" : ""}`}>
         <span className={`dot dot-${h.tone}`} aria-hidden />
         <div>
           <strong>{h.label}</strong>
-          <div className="muted small">{h.problems ? `${h.unacked} to acknowledge` : h.detail}</div>
+          <div className="muted small">{h.problems ? (h.unacked ? `${h.unacked} new` : "All cleared. The light goes green when they're fixed.") : h.detail}</div>
         </div>
       </div>
 
@@ -90,19 +90,20 @@ function PanelBody({ onClose }: { onClose: () => void }) {
         </div>
       ))}
 
-      {open.length > 0 && (
+      {fresh.length > 0 && (
         <>
           <div className="panel-row">
-            <h3 className="group-title">Open</h3>
-            <AckAll open={open} run={run} />
+            <h3 className="group-title">New</h3>
+            <ClearAll fresh={fresh} run={run} />
           </div>
           <ul className="incident-list">
-            {open.map((i) => (
-              <IncidentCard key={i.id} incident={i} now={now} mute={data!.mutes.find((m) => m.key === i.key)} run={run} onOpen={onClose} />
+            {fresh.map((i) => (
+              <IncidentCard key={i.id} incident={i} now={now} run={run} onOpen={onClose} />
             ))}
           </ul>
         </>
       )}
+      <ClearedList cleared={cleared} now={now} onOpen={onClose} />
       {data && data.pending.length > 0 && (
         <p className="muted small">
           Watching {data.pending.length}: {data.pending.map((i) => i.title).join("; ")}. Pushed if still failing at the next check.

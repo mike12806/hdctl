@@ -8,7 +8,7 @@ import { ExternalIcon } from "../components/icons";
 import { useIncidentFeed } from "../notifications/feed";
 import { FEEDS, blindSpots, health, isLate } from "../notifications/health";
 import { ThisDeviceCard, TurnOnPrompt, pushOutcome, useDevices, useThisDevice, type DevicesPoll } from "../notifications/device";
-import { AckAll, IncidentCard, PauseControl, byUrgency, clock, lasted, useFeedAction, type Run } from "../notifications/ui";
+import { ClearAll, IncidentCard, PauseControl, clock, lasted, splitOpen, useFeedAction, type Run } from "../notifications/ui";
 
 const SOURCES: { id: NotifySource; label: string }[] = [
   { id: "endpoint", label: "Endpoints down or degraded" },
@@ -97,7 +97,7 @@ export function NotificationsPage() {
 
 function Incidents({ feed, now, run }: { feed: IncidentFeed; now: number; run: Run }) {
   const paused = feed.mutes.find((m) => m.key === "*") ?? null;
-  const open = [...feed.open].sort(byUrgency);
+  const { fresh, cleared } = splitOpen(feed.open);
   return (
     <>
       {paused && (
@@ -114,19 +114,29 @@ function Incidents({ feed, now, run }: { feed: IncidentFeed; now: number; run: R
       <FeedProblems feeds={blindSpots(feed, now)} now={now} />
       <section className="group">
         <div className="group-head">
-          <h2 className="group-title">Open</h2>
-          <AckAll open={open} run={run} />
+          <h2 className="group-title">New</h2>
+          <ClearAll fresh={fresh} run={run} />
         </div>
-        {open.length === 0 ? (
-          <Ok>Nothing open.</Ok>
+        {fresh.length === 0 ? (
+          <Ok>{cleared.length ? "Nothing new. You've cleared everything below; it goes when it's fixed." : "Nothing open."}</Ok>
         ) : (
           <ul className="incident-list">
-            {open.map((i) => (
+            {fresh.map((i) => (
               <IncidentCard key={i.id} incident={i} now={now} mute={feed.mutes.find((m) => m.key === i.key)} run={run} detail />
             ))}
           </ul>
         )}
       </section>
+      {cleared.length > 0 && (
+        <section className="group">
+          <h2 className="group-title">Cleared, still broken</h2>
+          <ul className="incident-list">
+            {cleared.map((i) => (
+              <IncidentCard key={i.id} incident={i} now={now} mute={feed.mutes.find((m) => m.key === i.key)} run={run} detail />
+            ))}
+          </ul>
+        </section>
+      )}
       <Watching pending={feed.pending} now={now} />
       <Muted mutes={feed.mutes.filter((m) => m.key !== "*")} run={run} />
       <Recent recent={feed.recent} />
@@ -214,7 +224,7 @@ function Recent({ recent }: { recent: Incident[] }) {
                   <Title incident={i} />
                   <div className="muted small">
                     {i.resolution} · lasted {lasted(i.firstSeenAt, i.resolvedAt!)} · {time(i.resolvedAt!)}
-                    {i.ackedBy && ` · acknowledged by ${i.ackedBy}`}
+                    {i.ackedBy && ` · cleared by ${i.ackedBy}`}
                   </div>
                 </div>
               </li>
@@ -416,8 +426,9 @@ function How() {
         is one notification), Alertmanager&apos;s firing alerts, Argo CD apps that are degraded or failed to sync, Uptime Kuma&apos;s monitors and
         certificates, Proxmox guests set to start at boot that aren&apos;t running, and UniFi devices, the WAN and the internet. Every ten minutes it
         checks for workflows whose latest run on the default branch failed, failed backup runs, and Pi-holes that stopped blocking. A recovery
-        replaces the alarm on your lock screen, silently. <em>Acknowledge</em> stops it escalating and takes it off your other devices; <em>Mute</em>{" "}
-        holds every push about that one thing.
+        replaces the alarm on your lock screen, silently. <em>Clear</em> stops the alerts about a problem: no reminders, and it comes off every
+        device&apos;s lock screen and badge. It stays listed as still broken (and the light stays amber or red) until it&apos;s fixed; if it recovers
+        and breaks again, that&apos;s a new alert. <em>Mute 1 h</em> holds every alert about that one thing for an hour, even if it breaks again.
       </p>
     </section>
   );

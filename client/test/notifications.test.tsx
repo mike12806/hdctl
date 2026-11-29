@@ -246,7 +246,7 @@ describe("this device, once on", () => {
 });
 
 describe("the record", () => {
-  it("lists what's open, and acknowledges from the page", async () => {
+  it("lists what's new, and clears from the page", async () => {
     fakeBrowser();
     feed.open = [incident()];
     renderPage();
@@ -254,27 +254,31 @@ describe("the record", () => {
     expect(open.closest("li")!.textContent).toContain("connection refused · 10.0.0.5:443");
     expect(open.getAttribute("href")).toBe("/");
     const reads = calls.filter((c) => c.path === "/api/notify/incidents").length;
-    fireEvent.click(within(open.closest("li")!).getByRole("button", { name: "Acknowledge" }));
+    fireEvent.click(within(open.closest("li")!).getByRole("button", { name: "Clear" }));
     await act(() => Promise.resolve());
     expect(calls).toContainEqual({ method: "POST", path: "/api/notify/incidents/1/ack", body: undefined });
     await vi.waitFor(() => expect(calls.filter((c) => c.path === "/api/notify/incidents").length).toBeGreaterThan(reads));
   });
 
-  it("acknowledges all that it shows at once", async () => {
+  it("clears all that it shows at once", async () => {
     fakeBrowser();
     feed.open = [incident({ id: 1 }), incident({ id: 2, title: "Immich is down" }), incident({ id: 3, title: "Vault is sealed", ackedAt: Date.now() })];
     renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Acknowledge all (2)" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Clear all (2)" }));
     await act(() => Promise.resolve());
     expect(calls).toContainEqual({ method: "POST", path: "/api/notify/incidents/ack", body: { ids: [1, 2] } });
   });
 
-  it("offers acknowledge-all only when there's more than one to acknowledge", async () => {
+  it("moves cleared ones out of New, to a list of what's still broken, and offers nothing to clear once all are", async () => {
     fakeBrowser();
-    feed.open = [incident({ id: 1 }), incident({ id: 3, title: "Vault is sealed", ackedAt: Date.now() })];
+    feed.open = [incident({ id: 1, ackedAt: Date.now(), ackedBy: "owner@example.com" }), incident({ id: 3, title: "Vault is sealed", ackedAt: Date.now() })];
     renderPage();
-    await screen.findByText("Harbor is down");
-    expect(screen.queryByRole("button", { name: /Acknowledge all/ })).toBeNull();
+    const cleared = (await screen.findByRole("heading", { name: "Cleared, still broken" })).closest("section")!;
+    expect(within(cleared).getByText("Harbor is down")).toBeTruthy();
+    expect(cleared.textContent).toContain("cleared by owner@example.com");
+    expect(within(cleared).queryByRole("button", { name: "Clear" })).toBeNull();
+    expect(section("New").textContent).toContain("Nothing new");
+    expect(screen.queryByRole("button", { name: /Clear all/ })).toBeNull();
   });
 
   it("mutes one thing for an hour", async () => {

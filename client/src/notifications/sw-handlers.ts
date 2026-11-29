@@ -55,7 +55,7 @@ export async function handlePush(ctx: SwContext, read: () => unknown): Promise<v
 }
 
 /**
- * Acknowledge or mute straight from the notification, with no window opened.
+ * Clear or mute straight from the notification, with no window opened.
  * Same-origin, so the Access cookie goes along. Redirects aren't followed: an
  * expired Access session answers with one, and that counts as failure.
  */
@@ -90,7 +90,7 @@ async function show(ctx: SwContext, url: string): Promise<void> {
 }
 
 /**
- * A tap opens the page the notification is about. Acknowledge and Mute act
+ * A tap opens the page the notification is about. Clear and Mute act
  * in place; if that fails (most likely an expired Access session), hdctl
  * opens on the Notifications page instead, where signing in again and
  * retrying is one tap.

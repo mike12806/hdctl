@@ -45,8 +45,10 @@ export function useFeedAction(): { run: Run; error: unknown } {
 
 /**
  * One open incident: a stripe in its severity's colour, what's wrong, for how
- * long, and the two things to do about it. `detail` adds the timeline the
- * Notifications page shows; the bell's panel keeps it short.
+ * long, and what to do about it. Clear (the API's "ack") silences it: no more
+ * reminders, off every lock screen and the badge; it stays listed as still
+ * broken until it's fixed. `detail` adds the timeline and Mute, which the
+ * Notifications page shows; the bell's panel keeps it to Clear.
  */
 export function IncidentCard({ incident: i, now, mute, run, detail = false, onOpen }: { incident: Incident; now: number; mute?: Mute; run: Run; detail?: boolean; onOpen?: () => void }) {
   const acked = i.ackedAt !== null;
@@ -73,42 +75,73 @@ export function IncidentCard({ incident: i, now, mute, run, detail = false, onOp
           ) : (
             lasted(i.firstSeenAt, now)
           )}
-          {acked && ` · acknowledged${i.ackedBy ? ` by ${i.ackedBy}` : ""}`}
+          {acked && ` · cleared${detail && i.ackedBy ? ` by ${i.ackedBy}` : ""}`}
           {i.mutedUntil && ` · muted until ${clock(i.mutedUntil)}`}
           {detail && !i.pushed && " · not pushed (muted when it opened)"}
         </div>
       </div>
       <div className="incident-actions">
         {!acked && (
-          <button type="button" className="btn btn-sm" onClick={() => void run(() => post(`/api/notify/incidents/${i.id}/ack`))}>
-            Acknowledge
+          <button type="button" className="btn btn-sm" onClick={() => void run(() => post(`/api/notify/incidents/${i.id}/ack`))} title="Stop the alerts about this. It stays listed until it's fixed.">
+            Clear
           </button>
         )}
-        {mute ? (
-          <button type="button" className="btn btn-sm" onClick={() => void run(() => send("DELETE", `/api/notify/mutes/${mute.id}`))}>
-            Unmute
-          </button>
-        ) : (
-          <button type="button" className="btn btn-sm" onClick={() => void run(() => post(`/api/notify/incidents/${i.id}/mute`, { minutes: 60 }))}>
-            Mute 1 h
-          </button>
-        )}
+        {detail &&
+          (mute ? (
+            <button type="button" className="btn btn-sm" onClick={() => void run(() => send("DELETE", `/api/notify/mutes/${mute.id}`))}>
+              Unmute
+            </button>
+          ) : (
+            <button type="button" className="btn btn-sm" onClick={() => void run(() => post(`/api/notify/incidents/${i.id}/mute`, { minutes: 60 }))} title="Hold every alert about this for an hour, even if it breaks again.">
+              Mute 1 h
+            </button>
+          ))}
       </div>
     </li>
   );
 }
 
-/** Open ones not yet acknowledged first, newest first within each. */
+/** Open ones not yet cleared first, newest first within each. */
 export const byUrgency = (a: Incident, b: Incident) => Number(a.ackedAt !== null) - Number(b.ackedAt !== null) || b.firstSeenAt - a.firstSeenAt;
 
-/** Acknowledge every one on screen, by id: one raised after this render isn't acknowledged unseen. */
-export function AckAll({ open, run }: { open: Incident[]; run: Run }) {
-  const ids = open.filter((i) => i.ackedAt === null).map((i) => i.id);
-  if (ids.length < 2) return null;
+/** Split the open incidents: new (not cleared yet) and cleared but still broken. */
+export function splitOpen(open: Incident[]): { fresh: Incident[]; cleared: Incident[] } {
+  const sorted = [...open].sort(byUrgency);
+  return { fresh: sorted.filter((i) => i.ackedAt === null), cleared: sorted.filter((i) => i.ackedAt !== null) };
+}
+
+/** Clear every one on screen, by id: one raised after this render isn't cleared unseen. */
+export function ClearAll({ fresh, run }: { fresh: Incident[]; run: Run }) {
+  const ids = fresh.map((i) => i.id);
+  if (!ids.length) return null;
   return (
-    <button type="button" className="btn btn-sm" onClick={() => void run(() => post("/api/notify/incidents/ack", { ids }))}>
-      Acknowledge all ({ids.length})
+    <button type="button" className="btn btn-sm btn-primary" onClick={() => void run(() => post("/api/notify/incidents/ack", { ids }))}>
+      Clear all ({ids.length})
     </button>
+  );
+}
+
+/** Cleared but not fixed: one line each, folded away, since nobody needs telling again. */
+export function ClearedList({ cleared, now, onOpen, open = false }: { cleared: Incident[]; now: number; onOpen?: () => void; open?: boolean }) {
+  if (!cleared.length) return null;
+  return (
+    <details className="cleared" open={open}>
+      <summary>
+        {cleared.length} cleared, still broken <span className="muted small">· they go when fixed</span>
+      </summary>
+      <ul className="cleared-list">
+        {cleared.map((i) => (
+          <li key={i.id} className={`sev-${i.severity}`}>
+            <Link to={i.url} onClick={onOpen}>
+              {i.title}
+            </Link>
+            <span className="muted small">
+              {SOURCE_SHORT[i.source]} · {lasted(i.firstSeenAt, now)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

@@ -48,7 +48,7 @@ describe("a push", () => {
           silent: false,
           requireInteraction: true,
           actions: [
-            { action: "ack", title: "Acknowledge" },
+            { action: "ack", title: "Clear" },
             { action: "mute", title: "Mute 1 h" },
           ],
           data: { id: 7, kind: "open", url: "/", at: 1_700_000_000_000 },
