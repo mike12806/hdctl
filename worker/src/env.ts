@@ -28,6 +28,11 @@ export interface Env {
   VAPID_PRIVATE_KEY?: string;
   /** The VAPID `sub` claim push services can contact: an https URL (no email in git). */
   VAPID_SUBJECT?: string;
+  /**
+   * Workers AI ([ai] in wrangler.toml), for alert triage (notify/triage.ts).
+   * Typed loosely: only run() is used, with a model slug and chat messages.
+   */
+  AI?: { run(model: string, input: Record<string, unknown>): Promise<unknown> };
   /** The Durable Object that holds the one live connection to Uptime Kuma. */
   KUMA_LIVE: DurableObjectNamespace;
 

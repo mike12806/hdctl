@@ -190,15 +190,13 @@ describe("this device, once on", () => {
     devices = { publicKey: KEY, devices: [await thisDevice()] };
     renderPage("settings");
     // Folded to a line until edited.
-    expect((await screen.findByText("Warnings and critical · 4 of 8 sources · recoveries on")).textContent).toBeTruthy();
+    expect((await screen.findByText("Outages and warnings · 4 of 8 sources · recoveries on · noise quiet")).textContent).toBeTruthy();
     expect(screen.queryByLabelText("Argo CD apps degraded or failing to sync")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Edit Android · Chrome" }));
     fireEvent.click(screen.getByLabelText("Argo CD apps degraded or failing to sync"));
-    await act(() => Promise.resolve());
-    expect(calls).toContainEqual({ method: "PATCH", path: "/api/notify/devices/5", body: { sources: ["endpoint", "alert", "workflow"] } });
+    await vi.waitFor(() => expect(calls).toContainEqual({ method: "PATCH", path: "/api/notify/devices/5", body: { sources: ["endpoint", "alert", "workflow"] } }));
     fireEvent.change(screen.getByLabelText("Severity for Android · Chrome"), { target: { value: "critical" } });
-    await act(() => Promise.resolve());
-    expect(calls).toContainEqual({ method: "PATCH", path: "/api/notify/devices/5", body: { minSeverity: "critical" } });
+    await vi.waitFor(() => expect(calls).toContainEqual({ method: "PATCH", path: "/api/notify/devices/5", body: { minSeverity: "critical" } }));
   });
 
   it("notices it subscribed with an earlier key, and resubscribes keeping its preferences", async () => {
@@ -218,14 +216,13 @@ describe("this device, once on", () => {
     const all = ["endpoint", "alert", "argo", "workflow", "kuma", "proxmox", "network", "dns"] as const;
     devices = { publicKey: KEY, devices: [await thisDevice({ sources: [...all] })] };
     renderPage("settings");
-    expect(await screen.findByText("Warnings and critical · every source · recoveries on")).toBeTruthy();
+    expect(await screen.findByText("Outages and warnings · every source · recoveries on · noise quiet")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Edit Android · Chrome" }));
     for (const label of ["Uptime Kuma monitors down, certificates expiring", "Proxmox guests not running, failed backups", "UniFi devices offline, WAN or internet trouble", "Pi-hole blocking switched off"]) {
       expect(((await screen.findByLabelText(label)) as HTMLInputElement).checked, label).toBe(true);
     }
     fireEvent.click(screen.getByLabelText("Pi-hole blocking switched off"));
-    await act(() => Promise.resolve());
-    expect(calls).toContainEqual({ method: "PATCH", path: "/api/notify/devices/5", body: { sources: all.filter((x) => x !== "dns") } });
+    await vi.waitFor(() => expect(calls).toContainEqual({ method: "PATCH", path: "/api/notify/devices/5", body: { sources: all.filter((x) => x !== "dns") } }));
   });
 
   it("won't uncheck a device's last source", async () => {
@@ -255,8 +252,7 @@ describe("the record", () => {
     expect(open.getAttribute("href")).toBe("/");
     const reads = calls.filter((c) => c.path === "/api/notify/incidents").length;
     fireEvent.click(within(open.closest("li")!).getByRole("button", { name: "Clear" }));
-    await act(() => Promise.resolve());
-    expect(calls).toContainEqual({ method: "POST", path: "/api/notify/incidents/1/ack", body: undefined });
+    await vi.waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/api/notify/incidents/1/ack", body: undefined }));
     await vi.waitFor(() => expect(calls.filter((c) => c.path === "/api/notify/incidents").length).toBeGreaterThan(reads));
   });
 
@@ -265,8 +261,7 @@ describe("the record", () => {
     feed.open = [incident({ id: 1 }), incident({ id: 2, title: "Immich is down" }), incident({ id: 3, title: "Vault is sealed", ackedAt: Date.now() })];
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Clear all (2)" }));
-    await act(() => Promise.resolve());
-    expect(calls).toContainEqual({ method: "POST", path: "/api/notify/incidents/ack", body: { ids: [1, 2] } });
+    await vi.waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/api/notify/incidents/ack", body: { ids: [1, 2] } }));
   });
 
   it("moves cleared ones out of New, to a list of what's still broken, and offers nothing to clear once all are", async () => {
@@ -286,16 +281,14 @@ describe("the record", () => {
     feed.open = [incident()];
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Mute 1 h" }));
-    await act(() => Promise.resolve());
-    expect(calls).toContainEqual({ method: "POST", path: "/api/notify/incidents/1/mute", body: { minutes: 60 } });
+    await vi.waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/api/notify/incidents/1/mute", body: { minutes: 60 } }));
   });
 
   it("pauses everything from Settings", async () => {
     fakeBrowser();
     renderPage("settings");
     fireEvent.click(await screen.findByRole("button", { name: "Pause all notifications for 4 hours" }));
-    await act(() => Promise.resolve());
-    expect(calls).toContainEqual({ method: "POST", path: "/api/notify/pause", body: { minutes: 240 } });
+    await vi.waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/api/notify/pause", body: { minutes: 240 } }));
   });
 
   it("says when notifications are paused, and resumes them", async () => {
@@ -304,8 +297,7 @@ describe("the record", () => {
     renderPage();
     expect(await screen.findByText(/Nothing is pushed until/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Resume notifications" }));
-    await act(() => Promise.resolve());
-    expect(calls).toContainEqual({ method: "DELETE", path: "/api/notify/mutes/9", body: undefined });
+    await vi.waitFor(() => expect(calls).toContainEqual({ method: "DELETE", path: "/api/notify/mutes/9", body: undefined }));
   });
 
   it("says which feed couldn't be read, so the record isn't taken as current", async () => {
@@ -330,6 +322,63 @@ describe("the record", () => {
     renderPage();
     expect(within(await screen.findByRole("heading", { name: "Watching" }).then((h) => h.closest("section")!)).getByText("Immich is down")).toBeTruthy();
     expect(section("Resolved in the last 7 days").textContent).toContain("back up (HTTP 200) · lasted 12m");
+  });
+});
+
+describe("triage", () => {
+  const triage = (over: Partial<NonNullable<NotifyIncident["triage"]>> = {}): NonNullable<NotifyIncident["triage"]> => ({
+    verdict: "real",
+    cause: "k8node3 is at 94% memory and harbor-core was OOM-killed.",
+    next: "Check what is using memory on k8node3.",
+    group: "k8node3 out of memory",
+    history: "First time in 7 days.",
+    noise: false,
+    by: "@cf/google/gemma-4-26b-a4b-it",
+    at: Date.now(),
+    ...over,
+  });
+
+  it("shows the likely cause, what to try, the shared cause, the history and which model said so", async () => {
+    fakeBrowser();
+    feed.open = [incident({ triage: triage() })];
+    renderPage();
+    const card = (await screen.findByText("Harbor is down")).closest("li")!;
+    expect(card.textContent).toContain("Likely k8node3 is at 94% memory and harbor-core was OOM-killed.");
+    expect(card.textContent).toContain("Try Check what is using memory on k8node3.");
+    expect(within(card).getByText("Shared cause: k8node3 out of memory")).toBeTruthy();
+    expect(card.textContent).toContain("First time in 7 days. · AI triage (gemma-4-26b-a4b-it)");
+  });
+
+  it("says when something is probably noise, and when only the model thinks so", async () => {
+    fakeBrowser();
+    feed.open = [
+      incident({ id: 1, triage: triage({ verdict: "noise", noise: true, group: null, history: "Opened 4 times before in 7 days; 4 of 4 over within 15 min (typically 3 min)." }) }),
+      incident({ id: 2, key: "k2", title: "Immich is down", triage: triage({ verdict: "noise", noise: false, group: null }) }),
+    ];
+    renderPage();
+    await screen.findByText("Harbor is down");
+    expect(within(screen.getByText("Harbor is down").closest("li")!).getByText("Probably noise")).toBeTruthy();
+    expect(within(screen.getByText("Immich is down").closest("li")!).getByText("Maybe noise")).toBeTruthy();
+  });
+
+  it("says when no model answered, and shows the history alone", async () => {
+    fakeBrowser();
+    feed.open = [incident({ triage: triage({ verdict: null, cause: null, next: null, group: null, by: "history" }) })];
+    renderPage();
+    const card = (await screen.findByText("Harbor is down")).closest("li")!;
+    expect(card.textContent).toContain("First time in 7 days. · no AI triage for this one");
+    expect(card.textContent).not.toContain("Likely");
+  });
+
+  it("lets a device take likely noise loudly instead, and says what the AI costs today", async () => {
+    fakeBrowser({ subscribed: true, permission: "granted" });
+    devices = { publicKey: KEY, devices: [await thisDevice()] };
+    feed.ai = { enabled: true, callsToday: 7, cap: 50 };
+    renderPage("settings");
+    expect((await screen.findByText(/7 of 50 Workers AI calls used today/)).textContent).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Android · Chrome" }));
+    fireEvent.click(screen.getByLabelText("Likely noise arrives quietly"));
+    await vi.waitFor(() => expect(calls).toContainEqual({ method: "PATCH", path: "/api/notify/devices/5", body: { quietNoise: false } }));
   });
 });
 

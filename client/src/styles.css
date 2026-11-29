@@ -585,3 +585,12 @@ p { margin: 0 0 0.75rem; }
 .seg-count-warn { background: var(--warn); color: #000; }
 .seg-count-info { background: var(--info); }
 @media (max-width: 700px) { .segmented { display: flex; } .segmented [role="tab"] { flex: 1; justify-content: center; min-height: 40px; } }
+
+/* --- Triage (what AI and the history made of an incident) ------------------------- */
+.triage { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--panel-2); font-size: 13px; overflow-wrap: anywhere; }
+.triage-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 2px; }
+.triage-chip { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; color: var(--muted); background: var(--muted-bg); }
+.triage-noise { color: var(--info); background: var(--info-bg); }
+.triage-group { color: var(--warn); background: var(--warn-bg); }
+.triage-label { display: inline-block; min-width: 3.2em; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.prefs-help { flex-basis: 100%; }

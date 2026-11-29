@@ -394,6 +394,8 @@ export interface NotifyIncident {
   resolvedAt: number | null;
   resolution: string | null;
   mutedUntil: number | null;
+  /** Null for incidents from before triage. */
+  triage?: Triage | null;
 }
 
 export interface Mute {
@@ -421,6 +423,26 @@ export interface IncidentFeed {
   recent: NotifyIncident[];
   mutes: Mute[];
   feeds: FeedStatus[];
+  /** Triage's Workers AI use today, against its daily cap. */
+  ai?: { enabled: boolean; callsToday: number; cap: number };
+}
+
+/**
+ * What triage made of an incident when it opened (worker/src/notify/triage.ts).
+ * The history is computed; verdict, cause, next and group are the model's,
+ * null when no model answered.
+ */
+export interface Triage {
+  verdict: "noise" | "real" | null;
+  cause: string | null;
+  next: string | null;
+  group: string | null;
+  history: string | null;
+  /** The model and the history both call it noise (never critical): pushed quietly where allowed. */
+  noise: boolean;
+  /** The model that answered, or "history". */
+  by: string | null;
+  at: number;
 }
 
 export interface Device {
@@ -433,6 +455,8 @@ export interface Device {
   sources: NotifySource[];
   minSeverity: NotifySeverity;
   recoveries: boolean;
+  /** Take likely-noise warnings quietly. */
+  quietNoise?: boolean;
   createdAt: number;
   lastSentAt: number | null;
   lastError: string | null;

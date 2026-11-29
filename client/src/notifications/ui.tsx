@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { Link } from "react-router-dom";
-import { post, send, type Mute, type NotifyIncident as Incident, type NotifySeverity, type NotifySource } from "../api";
+import { post, send, type Mute, type NotifyIncident as Incident, type NotifySeverity, type NotifySource, type Triage } from "../api";
 import { ago } from "../format";
 import { ExternalIcon } from "../components/icons";
 import { useIncidentFeed } from "./feed";
@@ -66,6 +66,7 @@ export function IncidentCard({ incident: i, now, mute, run, detail = false, onOp
           )}
         </div>
         <div className="incident-body">{i.body}</div>
+        {i.triage && <TriageNote triage={i.triage} detail={detail} />}
         <div className="incident-meta">
           <span className={`sev-word sev-word-${i.severity}`}>{SEVERITY_WORD[i.severity]}</span> · {SOURCE_SHORT[i.source]} ·{" "}
           {detail ? (
@@ -98,6 +99,55 @@ export function IncidentCard({ incident: i, now, mute, run, detail = false, onOp
           ))}
       </div>
     </li>
+  );
+}
+
+/** "@cf/google/gemma-4-26b-a4b-it" -> "gemma-4-26b-a4b-it". */
+const modelName = (by: string) => by.split("/").pop() ?? by;
+
+/**
+ * What triage made of it when it opened: likely noise or a shared cause (as
+ * chips), the likely cause, and what to check first. The history line is
+ * computed, never the model's; on the page it says which model answered.
+ */
+export function TriageNote({ triage: t, detail = false }: { triage: Triage; detail?: boolean }) {
+  const ai = t.by !== null && t.by !== "history";
+  if (!t.cause && !t.noise && !t.group && !detail) return null;
+  return (
+    <div className="triage">
+      {(t.noise || t.verdict === "noise" || t.group) && (
+        <div className="triage-chips">
+          {t.noise ? (
+            <span className="triage-chip triage-noise" title="The model and this alert's own history both say it clears by itself. Devices that allow it got it quietly.">
+              Probably noise
+            </span>
+          ) : (
+            t.verdict === "noise" && (
+              <span className="triage-chip" title="The model thinks so, but this alert's history doesn't back it up, so it was pushed as usual.">
+                Maybe noise
+              </span>
+            )
+          )}
+          {t.group && <span className="triage-chip triage-group">Shared cause: {t.group}</span>}
+        </div>
+      )}
+      {t.cause && (
+        <div>
+          <span className="triage-label">Likely</span> {t.cause}
+        </div>
+      )}
+      {t.next && (
+        <div>
+          <span className="triage-label">Try</span> {t.next}
+        </div>
+      )}
+      {detail && (
+        <div className="muted small">
+          {t.history}
+          {ai ? ` · AI triage (${modelName(t.by!)})` : " · no AI triage for this one"}
+        </div>
+      )}
+    </div>
   );
 }
 

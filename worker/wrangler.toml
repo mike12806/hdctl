@@ -63,6 +63,12 @@ class_name = "KumaLive"
 tag = "v1"
 new_sqlite_classes = ["KumaLive"]
 
+# Workers AI, for alert triage (src/notify/triage.ts): one call per cron run
+# that opened an incident, at most DAILY_CALL_CAP a day, nothing on page loads.
+# No key: the binding is the credential.
+[ai]
+binding = "AI"
+
 [observability]
 enabled = true
 head_sampling_rate = 1

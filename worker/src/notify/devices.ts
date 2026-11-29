@@ -35,6 +35,7 @@ async function toDevice(s: SubscriptionRow) {
     sources: sourcesOf(s),
     minSeverity: s.min_severity,
     recoveries: s.recoveries === 1,
+    quietNoise: s.quiet_noise === 1,
     createdAt: s.created_at,
     lastSentAt: s.last_sent_at,
     lastError: s.last_error,
@@ -100,12 +101,12 @@ export async function registerDevice(env: Env, who: Identity, body: { subscripti
       ? await env.DB.prepare("SELECT * FROM push_subscriptions WHERE endpoint = ?1").bind(body.replaces).first<SubscriptionRow>()
       : null;
   const created = await env.DB.prepare(
-    `INSERT INTO push_subscriptions (endpoint, p256dh, auth, actor, label, sources, min_severity, recoveries, created_at, updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)
+    `INSERT INTO push_subscriptions (endpoint, p256dh, auth, actor, label, sources, min_severity, recoveries, quiet_noise, created_at, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10, ?9, ?9)
      ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, updated_at = excluded.updated_at
      RETURNING *`,
   )
-    .bind(keys.endpoint, keys.p256dh, keys.auth, who.email, old?.label ?? label, old?.sources ?? SOURCES.join(","), old?.min_severity ?? "warning", old?.recoveries ?? 1, now)
+    .bind(keys.endpoint, keys.p256dh, keys.auth, who.email, old?.label ?? label, old?.sources ?? SOURCES.join(","), old?.min_severity ?? "critical", old?.recoveries ?? 1, now, old?.quiet_noise ?? 1)
     .first<SubscriptionRow>();
   if (old) {
     await env.DB.batch([
@@ -118,11 +119,17 @@ export async function registerDevice(env: Env, who: Identity, body: { subscripti
   return { device: await toDevice(created!), created: true, confirmation };
 }
 
-export async function updateDevice(env: Env, rawId: string, body: { sources?: unknown; minSeverity?: unknown; recoveries?: unknown; label?: unknown }, now = Date.now()) {
+export async function updateDevice(
+  env: Env,
+  rawId: string,
+  body: { sources?: unknown; minSeverity?: unknown; recoveries?: unknown; quietNoise?: unknown; label?: unknown },
+  now = Date.now(),
+) {
   const current = await row(env, parseId(rawId));
   if (body.recoveries !== undefined && typeof body.recoveries !== "boolean") throw new BadRequest("recoveries must be true or false");
+  if (body.quietNoise !== undefined && typeof body.quietNoise !== "boolean") throw new BadRequest("quietNoise must be true or false");
   const updated = await env.DB.prepare(
-    "UPDATE push_subscriptions SET sources = ?2, min_severity = ?3, recoveries = ?4, label = ?5, updated_at = ?6 WHERE id = ?1 RETURNING *",
+    "UPDATE push_subscriptions SET sources = ?2, min_severity = ?3, recoveries = ?4, label = ?5, updated_at = ?6, quiet_noise = ?7 WHERE id = ?1 RETURNING *",
   )
     .bind(
       current.id,
@@ -131,6 +138,7 @@ export async function updateDevice(env: Env, rawId: string, body: { sources?: un
       body.recoveries === undefined ? current.recoveries : body.recoveries ? 1 : 0,
       body.label === undefined ? current.label : parseLabel(body.label),
       now,
+      body.quietNoise === undefined ? current.quiet_noise : body.quietNoise ? 1 : 0,
     )
     .first<SubscriptionRow>();
   return toDevice(updated!);

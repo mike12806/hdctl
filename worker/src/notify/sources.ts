@@ -425,6 +425,7 @@ export const GUEST_THRESHOLD = 2;
  * A guest set to start at boot that isn't running: it crashed, was killed,
  * or was stopped and left that way. One that isn't set to start at boot is
  * off on purpose. `startsAtBoot` is only read for guests that aren't running.
+ * Critical: whatever runs in it is down, which is an outage.
  */
 export function guestObservation(hosts: GuestState[]): Observation {
   const byKey = new Map<string, { host: GuestState["host"]; guest: GuestState["guests"][number] }>();
@@ -436,7 +437,7 @@ export function guestObservation(hosts: GuestState[]): Observation {
     problems.push({
       key,
       source: "proxmox",
-      severity: "warning",
+      severity: "critical",
       subject: `${g.name} (#${g.vmid})`,
       title: clip(`${g.name} isn't running`, 120),
       body: `${g.type === "qemu" ? "VM" : "Container"} ${g.vmid} on ${host.name} is ${g.status}, and it's set to start at boot.`,

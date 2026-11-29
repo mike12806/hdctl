@@ -86,6 +86,24 @@ describe("a push", () => {
     expect(onScreen.map((n) => n.close.mock.calls.length)).toEqual([1, 0, 1, 0, 0]);
   });
 
+  it("shows likely noise without sound, vibration or staying on screen, even if it says critical", async () => {
+    const sw = fakeSw();
+    await handlePush(sw.ctx, () => payload({ quiet: true }));
+    expect(sw.shown[0]!.options).toMatchObject({ silent: true, renotify: false, requireInteraction: false, actions: [{ action: "ack", title: "Clear" }, { action: "mute", title: "Mute 1 h" }] });
+  });
+
+  it("shows several alerts with one likely cause as one, with Clear all", async () => {
+    const sw = fakeSw();
+    await handlePush(sw.ctx, () => payload({ id: null, ids: [7, 8, 9], title: "3 alerts, likely one cause: k8node3 out of memory" }));
+    expect(sw.shown[0]!.options).toMatchObject({ actions: [{ action: "ack", title: "Clear all" }], data: { id: null, ids: [7, 8, 9] }, renotify: true });
+  });
+
+  it("drops ids that aren't incident ids", async () => {
+    const sw = fakeSw();
+    await handlePush(sw.ctx, () => ({ ...payload({ id: null }), ids: [7, "8", -1, 1.5, null] }));
+    expect((sw.shown[0]!.options.data as { ids: number[] }).ids).toEqual([7]);
+  });
+
   it("still shows something for a push it can't read, since every push must", async () => {
     for (const read of [() => ({ v: 2, title: "x" }), () => null, () => { throw new SyntaxError("not JSON"); }]) {
       const sw = fakeSw();
@@ -133,6 +151,16 @@ describe("a tap", () => {
     expect(sw.badges).toEqual([1]);
   });
 
+  it("clears every incident a grouped notification stands for, in one call", async () => {
+    const sw = fakeSw({ fetch: () => Response.json({ acked: 3, open: 0 }) });
+    await handleClick(sw.ctx, { id: null, ids: [7, 8, 9], kind: "open", url: "/notifications" }, "ack");
+    expect(sw.fetched).toHaveLength(1);
+    expect(sw.fetched[0]!.path).toBe("/api/notify/incidents/ack");
+    expect(JSON.parse(sw.fetched[0]!.init.body as string)).toEqual({ ids: [7, 8, 9] });
+    expect(sw.badges).toEqual([0]);
+    expect(sw.opened).toEqual([]);
+  });
+
   it("mutes for an hour in place", async () => {
     const sw = fakeSw();
     await handleClick(sw.ctx, { id: 7, kind: "escalate", url: "/" }, "mute");
@@ -172,6 +200,16 @@ describe("closeAnswered", () => {
     const shown = [n({ id: 1, kind: "open" }), n({ id: 2, kind: "escalate" }), n({ id: 3, kind: "open" }), n({ id: 3, kind: "resolve" }), n({ id: null, kind: "test" }), n(null)];
     expect(closeAnswered(shown, new Set([1]))).toBe(3);
     expect(shown.map((s) => s.close.mock.calls.length)).toEqual([0, 1, 1, 1, 0, 0]);
+  });
+});
+
+describe("closeAnswered, for a grouped notification", () => {
+  it("keeps it while any of its incidents is still live, and closes it once none is", () => {
+    const n = { data: { id: null, ids: [1, 2], kind: "open" }, close: vi.fn() };
+    closeAnswered([n], new Set([2]));
+    expect(n.close).not.toHaveBeenCalled();
+    closeAnswered([n], new Set([3]));
+    expect(n.close).toHaveBeenCalledTimes(1);
   });
 });
 

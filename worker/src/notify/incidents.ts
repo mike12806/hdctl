@@ -1,6 +1,7 @@
 import type { Env, Identity } from "../env";
 import { BadRequest, NotFound } from "../errors";
 import { SEVERITY_RANK, type Observation, type Severity, type Source } from "./types";
+import { aiUsage } from "./triage";
 
 /**
  * Incidents: hdctl's record of what it decided was wrong and what it told
@@ -42,6 +43,16 @@ export interface IncidentRow {
   acked_by: string | null;
   resolved_at: number | null;
   resolution: string | null;
+  // Triage (triage.ts): null until it has run, and the model's fields null when no model answered.
+  triage_verdict: "noise" | "real" | null;
+  triage_cause: string | null;
+  triage_next: string | null;
+  triage_group: string | null;
+  triage_history: string | null;
+  /** The model and the history both call it noise, and it isn't critical. */
+  triage_noise: number;
+  triage_by: string | null;
+  triage_at: number | null;
 }
 
 export type EventKind = "open" | "escalate" | "resolve";
@@ -266,6 +277,21 @@ function toIncident(i: IncidentRow, mutes: MuteRow[]) {
     resolvedAt: i.resolved_at,
     resolution: i.resolution,
     mutedUntil: i.resolved_at === null && muted ? muted.until : null,
+    triage:
+      i.triage_at === null
+        ? null
+        : {
+            /** The model's call, or null when no model answered (only the history is there). */
+            verdict: i.triage_verdict,
+            cause: i.triage_cause,
+            next: i.triage_next,
+            group: i.triage_group,
+            history: i.triage_history,
+            /** Both the model and the history call it noise: devices that allow it got it quietly. */
+            noise: i.triage_noise === 1,
+            by: i.triage_by,
+            at: i.triage_at,
+          },
   };
 }
 
@@ -284,6 +310,7 @@ interface FeedRow {
  * resolved ones, mutes in force, and how current each feed's evaluation is.
  */
 export async function feed(env: Env, now = Date.now()) {
+  const ai = await aiUsage(env, now);
   const [open, pending, recent, mutes, feeds] = (await env.DB.batch([
     env.DB.prepare(
       `SELECT * FROM incidents WHERE resolved_at IS NULL AND notified_at IS NOT NULL
@@ -301,6 +328,8 @@ export async function feed(env: Env, now = Date.now()) {
     recent: recent.results.map((i) => toIncident(i, [])),
     mutes: mutes.results.map(toMute),
     feeds: feeds.results.map((f) => ({ feed: f.feed, checkedAt: f.checked_at, okAt: f.ok_at, error: f.error })),
+    /** Triage's model use today, against its daily cap. */
+    ai,
   };
 }
 
@@ -310,5 +339,7 @@ export async function pruneNotifications(env: Env, now = Date.now()): Promise<vo
     env.DB.prepare("DELETE FROM incidents WHERE resolved_at IS NOT NULL AND resolved_at < ?1").bind(now - RETENTION_MS),
     env.DB.prepare("DELETE FROM notify_mutes WHERE until <= ?1").bind(now),
     env.DB.prepare("DELETE FROM push_retries WHERE incident_id NOT IN (SELECT id FROM incidents) OR subscription_id NOT IN (SELECT id FROM push_subscriptions)"),
+    // A month of triage's daily model-call counts.
+    env.DB.prepare("DELETE FROM ai_usage WHERE day < ?1").bind(new Date(now - RETENTION_MS).toISOString().slice(0, 10)),
   ]);
 }
