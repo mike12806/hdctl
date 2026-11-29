@@ -647,3 +647,183 @@ describe("the incidents feed", () => {
     expect(incidents(t)).toEqual([]);
   });
 });
+
+describe("triage", () => {
+  const firing = (fp: string, labels: Record<string, string>) => ({
+    fingerprint: fp,
+    labels,
+    annotations: { summary: `${labels.alertname} is firing.` },
+    startsAt: "2026-11-07T11:00:00Z",
+    status: { silencedBy: [] as string[], inhibitedBy: [] as string[] },
+  });
+  const vector = (samples: [Record<string, string>, number][]) =>
+    Response.json({ status: "success", data: { resultType: "vector", result: samples.map(([metric, v]) => ({ metric, value: [0, String(v)] })) } });
+  /** Alertmanager says `alerts` are firing; Prometheus says k8node3 is nearly out of memory and something was OOM-killed. */
+  const lab =
+    (alerts: unknown[]): Upstream =>
+    (t, req) => {
+      const path = new URL(req.url).pathname;
+      if (t.id === "alertmanager" && path === "/api/v2/alerts") return Response.json(alerts);
+      if (t.id === "prometheus" && path === "/api/v1/query")
+        return vector([
+          [{ m: "mem", nodename: "k8node3" }, 0.94],
+          [{ m: "cpu", nodename: "k8node3" }, 0.41],
+          [{ m: "pressure", node: "k8node3", condition: "MemoryPressure" }, 1],
+          [{ m: "oom", namespace: "immich", pod: "immich-server-7d9", container: "server" }, 1],
+        ]);
+      return healthy(t, req);
+    };
+
+  type Ask = { model: string; input: { messages: { role: string; content: string }[] } };
+  /** Workers AI, answering as `reply` says, given the facts it was sent. */
+  function fakeAi(reply: (facts: { newAlerts: { id: number; title: string; severity: string; history: string }[] }, model: string) => unknown) {
+    const asks: Ask[] = [];
+    const AI = {
+      async run(model: string, input: Ask["input"]) {
+        asks.push({ model, input });
+        const content = input.messages[1]!.content;
+        return reply(JSON.parse(content.slice(content.indexOf("{"))), model);
+      },
+    };
+    return { AI, asks };
+  }
+  const chat = (alerts: unknown[]) => ({ choices: [{ message: { role: "assistant", content: JSON.stringify({ alerts }), reasoning_content: "thinking..." } }] });
+  const usage = (t: TestEnv) => t.d1.query<{ day: string; calls: number }>("SELECT * FROM ai_usage");
+  const feed = async (t: TestEnv) =>
+    (await (await call(t.env, "/api/notify/incidents")).json()) as {
+      open: { id: number; title: string; triage: { verdict: string | null; cause: string | null; next: string | null; group: string | null; history: string; noise: boolean; by: string } | null }[];
+      ai: { enabled: boolean; callsToday: number; cap: number };
+    };
+
+  /** Earlier occurrences of a key this week, each over in 3 minutes. */
+  function flapped(t: TestEnv, key: string, times: number) {
+    for (let n = 1; n <= times; n++) {
+      const at = now - n * 12 * 3600_000;
+      t.d1.db
+        .prepare(
+          `INSERT INTO incidents (key, source, severity, subject, title, body, url, first_seen_at, last_seen_at, notified_at, notified_severity, announced, resolved_at, resolution)
+           VALUES (?1, 'alert', 'warning', 'x', 'x', 'x', '/metrics', ?2, ?2, ?2, 'warning', 1, ?3, 'no longer firing')`,
+        )
+        .bind(key, at, at + 3 * MIN)
+        .run();
+    }
+  }
+
+  it("says what probably caused new alerts, from facts it gathered, and folds a shared cause into one push", async () => {
+    const ai = fakeAi((facts) =>
+      chat(facts.newAlerts.map((a) => ({ id: a.id, verdict: "real", cause: "k8node3 is at 94% memory and immich-server was OOM-killed.", next: "Check what is using memory on k8node3.", group: "k8node3 out of memory" }))),
+    );
+    const t = await setup({
+      upstream: lab([firing("a1", { alertname: "KubePodCrashLooping", severity: "warning", namespace: "immich", pod: "immich-server-7d9" }), firing("a2", { alertname: "KubeDeploymentReplicasMismatch", severity: "warning", namespace: "immich", deployment: "immich-ml" })]),
+      vars: { AI: ai.AI } as Partial<Env>,
+    });
+    const phone = await enable(t);
+    await tick(t);
+
+    // One model call for the run, with facts read from Prometheus and hdctl's own record.
+    expect(ai.asks).toHaveLength(1);
+    expect(ai.asks[0]!.model).toBe("@cf/google/gemma-4-26b-a4b-it");
+    const sent = JSON.parse(ai.asks[0]!.input.messages[1]!.content.slice(ai.asks[0]!.input.messages[1]!.content.indexOf("{")));
+    expect(sent.kubernetes.nodes).toEqual([{ node: "k8node3", cpuPct: 41, memPct: 94, diskPct: null, conditions: ["MemoryPressure"] }]);
+    expect(sent.kubernetes.oomKilled).toEqual(["immich/immich-server-7d9 (server)"]);
+    expect(sent.proxmoxHosts).toEqual({ unavailable: "not configured" });
+    expect(sent.newAlerts.map((a: { history: string }) => a.history)).toEqual(["First time in 7 days.", "First time in 7 days."]);
+    expect(usage(t)).toEqual([{ day: "2026-11-07", calls: 1 }]);
+
+    // Two alerts, one cause: one push, with both ids for Clear all.
+    const pushes = await alarms(t, phone);
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]).toMatchObject({
+      kind: "open",
+      id: null,
+      title: "2 alerts, likely one cause: k8node3 out of memory",
+      body: expect.stringMatching(/^k8node3 is at 94% memory and immich-server was OOM-killed\.\n/),
+      url: "/notifications",
+    });
+    expect(pushes[0]!.ids).toHaveLength(2);
+
+    const { open, ai: spent } = await feed(t);
+    expect(open.map((i) => i.triage)).toEqual([
+      expect.objectContaining({ verdict: "real", next: "Check what is using memory on k8node3.", group: "k8node3 out of memory", noise: false, by: "@cf/google/gemma-4-26b-a4b-it" }),
+      expect.objectContaining({ verdict: "real", group: "k8node3 out of memory" }),
+    ]);
+    expect(spent).toEqual({ enabled: true, callsToday: 1, cap: 50 });
+  });
+
+  it("pushes a warning quietly when the model and its own history both call it noise, to devices that allow that", async () => {
+    const ai = fakeAi((facts) => chat(facts.newAlerts.map((a) => ({ id: a.id, verdict: "noise", cause: "It has fired and cleared on its own three times this week.", next: "Nothing to do unless it stays.", group: "" }))));
+    const t = await setup({ upstream: lab([firing("f1", { alertname: "CPUThrottlingHigh", severity: "warning", namespace: "harbor", pod: "harbor-core-1" })]), vars: { AI: ai.AI } as Partial<Env> });
+    flapped(t, "alert:f1", 3);
+    const phone = await enable(t);
+    const laptop = await enable(t, "laptop", { quietNoise: false });
+    await tick(t);
+
+    expect(await alarms(t, phone)).toMatchObject([
+      { quiet: true, body: "CPUThrottlingHigh is firing.\nProbably noise. Opened 3 times before in 7 days; 3 of 3 over within 15 min (typically 3 min)." },
+    ]);
+    expect(requestsTo(t, phone).at(-1)!.headers.get("Urgency")).toBe("low");
+    const loud = await alarms(t, laptop);
+    expect(loud[0]!.quiet).toBeUndefined();
+    expect(loud[0]!.body).toBe("CPUThrottlingHigh is firing.\nLikely: It has fired and cleared on its own three times this week.");
+    expect(requestsTo(t, laptop).at(-1)!.headers.get("Urgency")).toBe("normal");
+    expect((await feed(t)).open[0]!.triage).toMatchObject({ verdict: "noise", noise: true });
+  });
+
+  it("never quiets a critical alert, nor one the history doesn't back up", async () => {
+    const ai = fakeAi((facts) => chat(facts.newAlerts.map((a) => ({ id: a.id, verdict: "noise", cause: "Looks transient.", next: "Wait and see.", group: "" }))));
+    const t = await setup({
+      upstream: lab([firing("c1", { alertname: "NodeDown", severity: "critical", instance: "pve4:9100" }), firing("w1", { alertname: "KubeJobFailed", severity: "warning", namespace: "backup" })]),
+      vars: { AI: ai.AI } as Partial<Env>,
+    });
+    flapped(t, "alert:c1", 4); // a flapper, but critical
+    const phone = await enable(t); // w1 has no history
+    await tick(t);
+    const pushes = await alarms(t, phone);
+    expect(pushes).toHaveLength(2);
+    expect(pushes.every((p) => p.quiet === undefined)).toBe(true);
+    expect((await feed(t)).open.map((i) => [i.triage!.verdict, i.triage!.noise])).toEqual([
+      ["noise", false],
+      ["noise", false],
+    ]);
+  });
+
+  it("tries the second model when the first fails, and pushes plainly when neither answers usably", async () => {
+    const ai = fakeAi((_facts, model) => {
+      if (model.includes("gemma")) throw new Error("3040: Capacity temporarily exceeded");
+      return { response: "I think everything is probably fine!" };
+    });
+    const t = await setup({ upstream: lab([firing("a1", { alertname: "KubePodCrashLooping", severity: "warning", namespace: "immich", pod: "p" })]), vars: { AI: ai.AI } as Partial<Env> });
+    const phone = await enable(t);
+    await tick(t);
+    expect(ai.asks.map((a) => a.model)).toEqual(["@cf/google/gemma-4-26b-a4b-it", "@cf/meta/llama-3.1-8b-instruct-fp8-fast"]);
+    expect(await alarms(t, phone)).toMatchObject([{ title: "KubePodCrashLooping on immich/p", body: "KubePodCrashLooping is firing." }]);
+    expect((await feed(t)).open[0]!.triage).toMatchObject({ verdict: null, cause: null, history: "First time in 7 days.", noise: false, by: "history" });
+    expect(usage(t)).toEqual([{ day: "2026-11-07", calls: 2 }]);
+  });
+
+  it("stops asking the model at the daily cap, and still pushes", async () => {
+    const ai = fakeAi(() => chat([]));
+    const t = await setup({ upstream: lab([firing("a1", { alertname: "KubePodCrashLooping", severity: "warning", namespace: "immich", pod: "p" })]), vars: { AI: ai.AI } as Partial<Env> });
+    t.d1.db.prepare("INSERT INTO ai_usage (day, calls) VALUES ('2026-11-07', 50)").run();
+    const phone = await enable(t);
+    await tick(t);
+    expect(ai.asks).toEqual([]);
+    expect(await alarms(t, phone)).toHaveLength(1);
+    expect(usage(t)).toEqual([{ day: "2026-11-07", calls: 50 }]);
+  });
+
+  it("asks once per run that opened something, not on every run", async () => {
+    const ai = fakeAi((facts) => chat(facts.newAlerts.map((a) => ({ id: a.id, verdict: "real", cause: "c", next: "n", group: "" }))));
+    const t = await setup({ upstream: lab([firing("a1", { alertname: "KubePodCrashLooping", severity: "warning", namespace: "immich", pod: "p" })]), vars: { AI: ai.AI } as Partial<Env> });
+    await tick(t, 5);
+    expect(ai.asks).toHaveLength(1);
+  });
+
+  it("lets a device turn quiet delivery off, and refuses anything but true or false", async () => {
+    const t = await setup();
+    const phone = await enable(t);
+    expect((await call(t.env, `/api/notify/devices/${phone.id}`, json("PATCH", { quietNoise: "yes" }))).status).toBe(400);
+    const res = await call(t.env, `/api/notify/devices/${phone.id}`, json("PATCH", { quietNoise: false }));
+    expect(await res.json()).toMatchObject({ quietNoise: false });
+  });
+});

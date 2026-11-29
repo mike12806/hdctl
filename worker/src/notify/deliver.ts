@@ -2,6 +2,7 @@ import type { Env } from "../env";
 import { activeMutes, isMuted, openCount, type EventKind, type IncidentRow, type MuteRow, type NotifyEvent } from "./incidents";
 import { sendPush, topicFor, type PushOptions, type PushOutcome, type Urgency } from "./webpush";
 import { SEVERITY_RANK, type Severity, type Source } from "./types";
+import { span } from "./span";
 
 /**
  * Who hears about what, and what their device is told.
@@ -11,6 +12,14 @@ import { SEVERITY_RANK, type Severity, type Source } from "./types";
  * the key, or everything, is muted. A push service that doesn't take a
  * message for a reason worth retrying (5xx, 429, no answer) gets it again on
  * a later cron run, but only if what it says is still true by then.
+ *
+ * Triage (triage.ts) shapes two things here, per device:
+ *  - a push it calls likely noise (the model and the history agree, and it
+ *    isn't critical) arrives quietly on devices that allow it: no sound, no
+ *    vibration, low urgency. It's still pushed, and still listed.
+ *  - incidents that opened in the same run with one likely cause (a shared
+ *    triage group) are one push to a device that takes two or more of them,
+ *    with a Clear all action, instead of one each.
  */
 
 export interface SubscriptionRow {
@@ -23,6 +32,8 @@ export interface SubscriptionRow {
   sources: string;
   min_severity: Severity;
   recoveries: number;
+  /** Take likely-noise warnings quietly. */
+  quiet_noise: number;
   created_at: number;
   updated_at: number;
   last_sent_at: number | null;
@@ -46,6 +57,10 @@ export interface PushPayload {
   at: number;
   /** Open, unacknowledged incidents, for the app icon's badge. */
   open: number;
+  /** Likely noise: show it without sound or vibration. */
+  quiet?: boolean;
+  /** A grouped push (several incidents, one likely cause): every incident it stands for, for Clear all. */
+  ids?: number[];
 }
 
 /** A queued message the device never collected is dropped after this: by then the page says more. */
@@ -59,18 +74,17 @@ const URGENCY: Record<Severity, Urgency> = { critical: "high", warning: "normal"
 
 export const tagFor = (key: string) => `hdctl:${key}`;
 
-/** 75_000 -> "1 min", 7_500_000 -> "2 h 5 min". */
-export function span(ms: number): string {
-  const m = Math.max(1, Math.round(ms / 60_000));
-  if (m < 60) return `${m} min`;
-  const h = Math.floor(m / 60);
-  if (h < 48) return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
-  return `${Math.round(h / 24)} days`;
-}
+export { span };
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-export function payloadFor(ev: NotifyEvent, open: number, now: number): PushPayload {
+/** The push body: what's wrong, then what triage made of it. */
+function bodyFor(i: IncidentRow, quiet: boolean): string {
+  if (quiet) return `${i.body}\nProbably noise. ${i.triage_history ?? ""}`.trim();
+  return i.triage_cause ? `${i.body}\nLikely: ${i.triage_cause}` : i.body;
+}
+
+export function payloadFor(ev: NotifyEvent, open: number, now: number, quiet = false): PushPayload {
   const i = ev.incident;
   const base = { v: 1 as const, kind: ev.kind, id: i.id, tag: tagFor(i.key), url: i.url, open };
   if (ev.kind === "resolve") {
@@ -86,18 +100,50 @@ export function payloadFor(ev: NotifyEvent, open: number, now: number): PushPayl
     ...base,
     severity: i.severity,
     title: ev.kind === "escalate" ? `Now ${i.severity}: ${i.title}` : i.title,
-    body: i.body,
+    body: bodyFor(i, quiet),
     at: ev.kind === "escalate" ? now : i.first_seen_at,
+    ...(quiet ? { quiet } : {}),
   };
 }
 
-async function optionsFor(ev: NotifyEvent): Promise<PushOptions> {
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+/**
+ * One push for incidents that opened together with one likely cause. It's
+ * tagged as the most severe of them, so that one's recovery replaces it; the
+ * others' recoveries arrive (quietly) on their own tags.
+ */
+export function groupPayloadFor(evs: NotifyEvent[], open: number, quiet: boolean): PushPayload {
+  const sorted = [...evs].sort((a, b) => SEVERITY_RANK[b.incident.severity] - SEVERITY_RANK[a.incident.severity] || a.incident.first_seen_at - b.incident.first_seen_at);
+  const lead = sorted[0]!.incident;
+  const titles = sorted.map((e) => e.incident.title).join("; ");
   return {
-    ttl: TTL_SECONDS,
-    urgency: ev.kind === "resolve" ? "normal" : URGENCY[ev.incident.severity],
-    topic: await topicFor(ev.incident.key),
+    v: 1,
+    kind: "open",
+    id: null,
+    ids: sorted.map((e) => e.incident.id),
+    tag: tagFor(lead.key),
+    severity: lead.severity,
+    title: clip(`${evs.length} alerts, likely one cause: ${lead.triage_group}`, 120),
+    body: clip(lead.triage_cause ? `${lead.triage_cause}\n${titles}` : titles, 300),
+    url: "/notifications",
+    at: Math.min(...sorted.map((e) => e.incident.first_seen_at)),
+    open,
+    ...(quiet ? { quiet } : {}),
   };
 }
+
+function optionsFor(key: string, severity: Severity, kind: EventKind | "group", quiet: boolean): Promise<PushOptions> {
+  return topicFor(key).then((topic) => ({
+    ttl: TTL_SECONDS,
+    urgency: quiet ? "low" : kind === "resolve" ? "normal" : URGENCY[severity],
+    topic,
+  }));
+}
+
+/** Whether this device gets this opening quietly: triage calls it noise (never for critical) and the device allows it. */
+export const quietFor = (sub: SubscriptionRow, ev: NotifyEvent) =>
+  ev.kind === "open" && sub.quiet_noise === 1 && ev.incident.triage_noise === 1 && ev.incident.severity !== "critical";
 
 export function sourcesOf(sub: Pick<SubscriptionRow, "sources">): Source[] {
   return sub.sources.split(",").filter(Boolean) as Source[];
@@ -129,17 +175,65 @@ async function record(env: Env, sub: SubscriptionRow, outcome: PushOutcome, now:
   }
 }
 
-async function sendEvent(env: Env, sub: SubscriptionRow, ev: NotifyEvent, open: number, now: number, attempts: number, firstAt: number): Promise<PushOutcome> {
-  const outcome = await sendPush(env, sub, payloadFor(ev, open, now), await optionsFor(ev));
+/**
+ * Send one push, and note the outcome. One the push service couldn't take is
+ * retried later per incident (a grouped push comes back as its incidents, each
+ * on its own).
+ */
+async function send(
+  env: Env,
+  sub: SubscriptionRow,
+  payload: PushPayload,
+  options: PushOptions,
+  evs: NotifyEvent[],
+  now: number,
+  attempts: number,
+  firstAt: number,
+): Promise<PushOutcome> {
+  const outcome = await sendPush(env, sub, payload, options);
   await record(env, sub, outcome, now);
   if (!outcome.ok && !outcome.gone && outcome.retry && attempts + 1 < MAX_ATTEMPTS) {
-    await env.DB.prepare(
-      "INSERT INTO push_retries (subscription_id, incident_id, kind, attempts, next_at, created_at, error) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-    )
-      .bind(sub.id, ev.incident.id, ev.kind, attempts + 1, now + RETRY_BASE_MS * 2 ** attempts, firstAt, outcome.error)
-      .run();
+    for (const ev of evs) {
+      await env.DB.prepare(
+        "INSERT INTO push_retries (subscription_id, incident_id, kind, attempts, next_at, created_at, error) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+      )
+        .bind(sub.id, ev.incident.id, ev.kind, attempts + 1, now + RETRY_BASE_MS * 2 ** attempts, firstAt, outcome.error)
+        .run();
+    }
   }
   return outcome;
+}
+
+async function sendEvent(env: Env, sub: SubscriptionRow, ev: NotifyEvent, open: number, now: number, attempts: number, firstAt: number): Promise<PushOutcome> {
+  const quiet = quietFor(sub, ev);
+  const options = await optionsFor(ev.incident.key, ev.incident.severity, ev.kind, quiet);
+  return send(env, sub, payloadFor(ev, open, now, quiet), options, [ev], now, attempts, firstAt);
+}
+
+async function sendGroup(env: Env, sub: SubscriptionRow, evs: NotifyEvent[], open: number, now: number): Promise<PushOutcome> {
+  const quiet = evs.every((ev) => quietFor(sub, ev));
+  const payload = groupPayloadFor(evs, open, quiet);
+  const lead = evs.find((e) => tagFor(e.incident.key) === payload.tag)!.incident;
+  return send(env, sub, payload, await optionsFor(lead.key, lead.severity, "group", quiet), evs, now, 0, now);
+}
+
+/** This device's share of the run: incidents with one likely cause together (two or more), the rest one by one. */
+export function batchesFor(evs: NotifyEvent[]): NotifyEvent[][] {
+  const groups = new Map<string, NotifyEvent[]>();
+  const batches: NotifyEvent[][] = [];
+  for (const ev of evs) {
+    const g = ev.kind === "open" ? ev.incident.triage_group?.toLowerCase() : undefined;
+    if (!g) {
+      batches.push([ev]);
+      continue;
+    }
+    if (!groups.has(g)) {
+      groups.set(g, []);
+      batches.push(groups.get(g)!);
+    }
+    groups.get(g)!.push(ev);
+  }
+  return batches;
 }
 
 export const vapidReady = (env: Env) => Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY);
@@ -164,13 +258,19 @@ export async function deliver(env: Env, events: NotifyEvent[], now: number): Pro
   }
   const [subs, mutes, open] = await Promise.all([subscriptions(env), activeMutes(env, now), openCount(env)]);
   const jobs: Promise<PushOutcome>[] = [];
+  const live: NotifyEvent[] = [];
   for (const ev of events) {
     if (isMuted(mutes, ev.incident.key)) {
       report.muted++;
       continue;
     }
     if (ev.kind !== "resolve") await env.DB.prepare("UPDATE incidents SET announced = 1 WHERE id = ?1").bind(ev.incident.id).run();
-    for (const sub of subs) if (wants(sub, ev)) jobs.push(sendEvent(env, sub, ev, open, now, 0, now));
+    live.push(ev);
+  }
+  for (const sub of subs) {
+    for (const batch of batchesFor(live.filter((ev) => wants(sub, ev)))) {
+      jobs.push(batch.length > 1 ? sendGroup(env, sub, batch, open, now) : sendEvent(env, sub, batch[0]!, open, now, 0, now));
+    }
   }
   for (const o of await Promise.all(jobs)) o.ok ? report.sent++ : report.failed++;
   return report;

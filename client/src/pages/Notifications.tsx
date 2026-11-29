@@ -86,6 +86,7 @@ export function NotificationsPage() {
           </section>
           <DeviceList devices={devices} myHash={device.hash} />
           {data && <FeedHealth feeds={data.feeds} now={now} />}
+          {data?.ai && <AiUsage ai={data.ai} />}
           <How />
         </div>
       )}
@@ -281,11 +282,11 @@ function FeedHealth({ feeds, now }: { feeds: FeedStatus[]; now: number }) {
   );
 }
 
-/** "Warnings and critical · 4 of 8 sources · recoveries on": a device's preferences, folded. */
+/** "Warnings and critical · 4 of 8 sources · recoveries on · noise quiet": a device's preferences, folded. */
 export function prefsSummary(d: Device): string {
   const severity = SEVERITY_CHOICE.find((c) => c.id === d.minSeverity)?.label ?? d.minSeverity;
   const sources = d.sources.length >= SOURCES.length ? "every source" : `${d.sources.length} of ${SOURCES.length} sources`;
-  return `${severity} · ${sources} · recoveries ${d.recoveries ? "on" : "off"}`;
+  return `${severity} · ${sources} · recoveries ${d.recoveries ? "on" : "off"}${d.quietNoise === false ? "" : " · noise quiet"}`;
 }
 
 function DeviceList({ devices, myHash }: { devices: DevicesPoll; myHash: string | null }) {
@@ -298,7 +299,7 @@ function DeviceList({ devices, myHash }: { devices: DevicesPoll; myHash: string 
   if (!devices.data?.devices.length) return null;
   const list = [...devices.data.devices].sort((a, b) => Number(b.endpointHash === myHash) - Number(a.endpointHash === myHash));
 
-  async function change(d: Device, patch: Partial<Pick<Device, "sources" | "minSeverity" | "recoveries">>) {
+  async function change(d: Device, patch: Partial<Pick<Device, "sources" | "minSeverity" | "recoveries" | "quietNoise">>) {
     setError(null);
     try {
       await send("PATCH", `/api/notify/devices/${d.id}`, patch);
@@ -379,7 +380,7 @@ function DeviceList({ devices, myHash }: { devices: DevicesPoll; myHash: string 
   );
 }
 
-function Prefs({ device, onChange }: { device: Device; onChange: (p: Partial<Pick<Device, "sources" | "minSeverity" | "recoveries">>) => void }) {
+function Prefs({ device, onChange }: { device: Device; onChange: (p: Partial<Pick<Device, "sources" | "minSeverity" | "recoveries" | "quietNoise">>) => void }) {
   return (
     <div className="prefs">
       <fieldset className="prefs-sources">
@@ -412,8 +413,30 @@ function Prefs({ device, onChange }: { device: Device; onChange: (p: Partial<Pic
           <input type="checkbox" checked={device.recoveries} onChange={() => onChange({ recoveries: !device.recoveries })} />
           Tell me when it&apos;s resolved
         </label>
+        <label className="toggle" title="When AI triage and the alert's own history both say it clears by itself. Never for critical.">
+          <input type="checkbox" checked={device.quietNoise !== false} onChange={() => onChange({ quietNoise: device.quietNoise === false })} />
+          Likely noise arrives quietly
+        </label>
       </div>
     </div>
+  );
+}
+
+/** What triage's model use costs today, so "cheap" can be checked rather than taken on trust. */
+function AiUsage({ ai }: { ai: NonNullable<IncidentFeed["ai"]> }) {
+  return (
+    <section className="group">
+      <h2 className="group-title">AI triage</h2>
+      <p className="small">
+        {ai.enabled ? (
+          <>
+            {ai.callsToday} of {ai.cap} Workers AI calls used today (UTC). Past the cap, new alerts get their history only, and are pushed as usual.
+          </>
+        ) : (
+          <>Workers AI isn&apos;t bound, so new alerts get their history only.</>
+        )}
+      </p>
+    </section>
   );
 }
 
@@ -429,6 +452,13 @@ function How() {
         replaces the alarm on your lock screen, silently. <em>Clear</em> stops the alerts about a problem: no reminders, and it comes off every
         device&apos;s lock screen and badge. It stays listed as still broken (and the light stays amber or red) until it&apos;s fixed; if it recovers
         and breaks again, that&apos;s a new alert. <em>Mute 1 h</em> holds every alert about that one thing for an hour, even if it breaks again.
+      </p>
+      <p className="muted small how">
+        <strong>AI triage.</strong> When something new opens, hdctl gathers facts from each system&apos;s own API (how often this alert fired this
+        week and whether it cleared by itself, what else is wrong, Kubernetes node memory, CPU and disk, pods OOM-killed or restarting, Proxmox host
+        load) and asks Workers AI for the likely cause and the first thing to check. Alerts that opened together with one likely cause arrive as one
+        push. A warning arrives quietly only when the model <em>and</em> its own history both call it noise; critical never does. The model never
+        opens, closes or hides anything, and when it&apos;s unavailable the alert goes out as before.
       </p>
     </section>
   );

@@ -3,6 +3,7 @@ import { NotConfigured } from "../errors";
 import type { CheckResult } from "../health";
 import { applyObservation, recordFeed, type NotifyEvent } from "./incidents";
 import { deliver, retryDue } from "./deliver";
+import { triage } from "./triage";
 import { observeAlerts, observeArgo, observeBackups, observeEndpoints, observeGitea, observeGithub, observeGuests, observeKuma, observePihole, observeUnifi } from "./sources";
 import type { FeedOutcome, Observation } from "./types";
 
@@ -52,11 +53,15 @@ export async function runNotifications(rt: Runtime, checks: CheckResult[], sched
     await recordFeed(env, o.feed, now, "skipped" in o ? "skipped" : { error: "error" in o ? o.error : (o.observation.partial ?? null) });
   }
 
-  const delivered = await deliver(env, events, now);
+  // What's new is triaged before it's pushed, so the push can say what it
+  // probably is (and, for likely noise, arrive quietly). Bounded in time; a
+  // triage that fails changes nothing.
+  const triaged = await triage(env, events, now);
+  const delivered = await deliver(env, triaged, now);
   const retried = await retryDue(env, now);
   const failedFeeds = outcomes.filter((o): o is { feed: string; error: string } => "error" in o).map((o) => `${o.feed}: ${o.error}`);
   if (events.length || retried || failedFeeds.length) {
     console.log(JSON.stringify({ msg: "notifications", events: events.map((e) => `${e.kind} ${e.incident.key}`), ...delivered, retried, failedFeeds }));
   }
-  return { events, delivered, retried };
+  return { events: triaged, delivered, retried };
 }

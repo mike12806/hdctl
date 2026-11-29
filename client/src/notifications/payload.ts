@@ -24,6 +24,10 @@ export interface PushPayload {
   at: number;
   /** Open incidents not yet cleared: the app icon's badge. */
   open: number;
+  /** Triage calls it likely noise: shown without sound or vibration. */
+  quiet?: boolean;
+  /** A grouped push (several incidents, one likely cause): all of them, for Clear all. */
+  ids?: number[];
 }
 
 /** What a shown notification keeps, to act on a click. */
@@ -33,6 +37,8 @@ export interface NotificationData {
   url: string;
   /** When it happened, so an old recovery can be tidied away (see tidyRecoveries). */
   at?: number;
+  /** A grouped push's incidents: Clear clears them all. */
+  ids?: number[];
 }
 
 /** A "Resolved" notification is cleared by the next one to arrive once it's this old. */
@@ -50,6 +56,7 @@ export function parsePayload(raw: unknown): PushPayload | null {
   if (!p || typeof p !== "object" || p.v !== 1 || !KINDS.has(p.kind as Kind)) return null;
   if (typeof p.title !== "string" || typeof p.body !== "string" || typeof p.tag !== "string") return null;
   const url = typeof p.url === "string" && p.url.startsWith("/") && !p.url.startsWith("//") ? p.url : "/";
+  const ids = Array.isArray(p.ids) ? p.ids.filter((n): n is number => Number.isSafeInteger(n) && n > 0).slice(0, 100) : [];
   return {
     v: 1,
     kind: p.kind as Kind,
@@ -61,6 +68,8 @@ export function parsePayload(raw: unknown): PushPayload | null {
     url,
     at: typeof p.at === "number" ? p.at : Date.now(),
     open: typeof p.open === "number" ? p.open : 0,
+    ...(p.quiet === true ? { quiet: true } : {}),
+    ...(ids.length ? { ids } : {}),
   };
 }
 
@@ -82,13 +91,18 @@ export type ShowOptions = NotificationOptions & {
  *    vibration, even if the alarm was already swiped away). It doesn't stay:
  *    opening hdctl clears it (closeAnswered), and so does the next push to
  *    arrive once it's RECOVERY_KEEP_MS old (tidyRecoveries).
+ *  - quiet (triage calls it likely noise, never critical): shown, but without
+ *    sound or vibration, and it doesn't stay on a desktop screen.
+ *  - grouped (several incidents, one likely cause): one Clear all action,
+ *    which clears every incident it stands for.
  *  - test: on its own tag.
  * `timestamp` is when it happened, so a phone that was offline shows "12 min
  * ago" rather than "now".
  */
 export function toNotification(p: PushPayload, images: { icon: string; badge: string }): { title: string; options: ShowOptions } {
   const alarm = p.kind === "open" || p.kind === "escalate";
-  const data: NotificationData = { id: p.id, kind: p.kind, url: p.url, at: p.at };
+  const quiet = p.quiet === true;
+  const data: NotificationData = { id: p.id, kind: p.kind, url: p.url, at: p.at, ...(p.ids ? { ids: p.ids } : {}) };
   return {
     title: p.title,
     options: {
@@ -97,16 +111,18 @@ export function toNotification(p: PushPayload, images: { icon: string; badge: st
       icon: images.icon,
       badge: images.badge,
       timestamp: p.at,
-      renotify: alarm,
-      silent: p.kind === "resolve",
-      requireInteraction: alarm && p.severity === "critical",
+      renotify: alarm && !quiet,
+      silent: p.kind === "resolve" || quiet,
+      requireInteraction: alarm && !quiet && p.severity === "critical",
       actions:
-        alarm && p.id !== null
-          ? [
-              { action: ACK, title: "Clear" },
-              { action: MUTE, title: `Mute ${MUTE_MINUTES / 60} h` },
-            ]
-          : [],
+        alarm && p.ids
+          ? [{ action: ACK, title: "Clear all" }]
+          : alarm && p.id !== null
+            ? [
+                { action: ACK, title: "Clear" },
+                { action: MUTE, title: `Mute ${MUTE_MINUTES / 60} h` },
+              ]
+            : [],
       data,
     },
   };
@@ -127,7 +143,9 @@ export function closeAnswered(shown: Shown[], live: Set<number>): number {
   let closed = 0;
   for (const n of shown) {
     const d = n.data as Partial<NotificationData> | null;
-    const answered = (d?.kind === "open" || d?.kind === "escalate") && typeof d.id === "number" && !live.has(d.id);
+    const alarm = d?.kind === "open" || d?.kind === "escalate";
+    // A grouped push is answered once none of its incidents is.
+    const answered = alarm && (Array.isArray(d.ids) && d.ids.length ? d.ids.every((id) => !live.has(id)) : typeof d.id === "number" && !live.has(d.id));
     if (!answered && d?.kind !== "resolve") continue;
     n.close();
     closed++;

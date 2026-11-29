@@ -149,6 +149,21 @@ couldn't be read, or hasn't been evaluated for two of its intervals, makes it
   next one about the same thing, and its time is when it happened, not when
   it arrived. Urgency follows severity, so critical wakes a phone in battery
   saver.
+- **AI triage, cheap and bounded.** When something new opens, the cron
+  gathers facts from each system's own API (this alert's history this week
+  and whether it cleared by itself, what else is wrong, Kubernetes node
+  memory/CPU/disk and pressure from Prometheus, pods OOM-killed or restarting,
+  Proxmox host load) and asks Workers AI (Gemma 4 26B, then Llama 3.1 8B)
+  for the likely cause and the first thing to check. That shows on the push
+  and on the incident. Alerts that opened together with one likely cause
+  arrive as **one push** with Clear all. A warning arrives **quietly** (no
+  sound or vibration) only when the model *and* its own history call it
+  noise; critical never does, and each device can turn quiet delivery off.
+  The model never opens, resolves or hides anything, and when it's down,
+  slow (20 s budget) or over its cap the alert goes out as before. One call
+  per cron run that opened something, at most 50 a day: about 70 neurons
+  each, so at most ~3,500 of the account's 10,000 free daily neurons. The
+  Settings tab shows today's count.
 - **Clear, mute, pause.** **Clear** (the API's "acknowledge") is the one
   button for "I've seen it": from the notification itself (desktop and
   Android; iOS opens the page), the bell's panel, or **Clear all**. It stops

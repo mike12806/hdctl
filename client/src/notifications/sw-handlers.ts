@@ -59,18 +59,18 @@ export async function handlePush(ctx: SwContext, read: () => unknown): Promise<v
  * Same-origin, so the Access cookie goes along. Redirects aren't followed: an
  * expired Access session answers with one, and that counts as failure.
  */
-async function act(ctx: SwContext, id: number, action: typeof ACK | typeof MUTE): Promise<boolean> {
+async function act(ctx: SwContext, path: string, body: unknown): Promise<boolean> {
   try {
-    const res = await ctx.fetch(`/api/notify/incidents/${id}/${action}`, {
+    const res = await ctx.fetch(path, {
       method: "POST",
       credentials: "same-origin",
       redirect: "manual",
       headers: HEADERS,
-      body: JSON.stringify(action === MUTE ? { minutes: MUTE_MINUTES } : {}),
+      body: JSON.stringify(body),
     });
     if (!res.ok) return false;
-    const body = (await res.json().catch(() => null)) as { open?: unknown } | null;
-    if (typeof body?.open === "number") await ctx.setBadge(body.open).catch(() => undefined);
+    const answer = (await res.json().catch(() => null)) as { open?: unknown } | null;
+    if (typeof answer?.open === "number") await ctx.setBadge(answer.open).catch(() => undefined);
     return true;
   } catch {
     return false;
@@ -98,8 +98,13 @@ async function show(ctx: SwContext, url: string): Promise<void> {
 export async function handleClick(ctx: SwContext, rawData: unknown, action: string): Promise<void> {
   const data = (rawData ?? {}) as Partial<NotificationData>;
   const url = typeof data.url === "string" && data.url.startsWith("/") && !data.url.startsWith("//") ? data.url : "/";
+  // A grouped push: Clear all clears the incidents it stood for, by id.
+  if (action === ACK && Array.isArray(data.ids) && data.ids.length) {
+    if (await act(ctx, "/api/notify/incidents/ack", { ids: data.ids })) return;
+    return show(ctx, "/notifications");
+  }
   if ((action === ACK || action === MUTE) && typeof data.id === "number") {
-    if (await act(ctx, data.id, action)) return;
+    if (await act(ctx, `/api/notify/incidents/${data.id}/${action}`, action === MUTE ? { minutes: MUTE_MINUTES } : {})) return;
     return show(ctx, "/notifications");
   }
   return show(ctx, url);

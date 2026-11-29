@@ -35,6 +35,12 @@ revalidated against the source).
   opens and resolves nothing (not hearing about a problem isn't evidence it's
   over). Every incident transition is claimed by the one statement that makes
   it (`incidents.ts`): keep the decision and the claim in that statement.
+- AI triage (`worker/src/notify/triage.ts`) only annotates, groups, and quiets
+  a non-critical push whose own history already calls it noise. Its facts
+  are gathered in code from each system's own API (never by the model), it
+  never opens, resolves or hides an incident, and a model that fails, is
+  slow or is over the daily cap leaves the push exactly as it would be
+  without it.
 - The service worker (`client/src/sw.ts`) has no fetch handler on purpose.
   Never add caching there.
 - Tests: `npm test` (no network or credentials). Each integration has worker
