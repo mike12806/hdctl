@@ -3,6 +3,8 @@ import {
   MACHINES_QUERY,
   SCRAPE_QUERY,
   VOLUMES_QUERY,
+  FAILED_CRONJOBS,
+  FAILED_JOBS,
   WORKLOADS_QUERY,
   parseAlerts,
   parseMachines,
@@ -58,7 +60,8 @@ describe("parseWorkloads", () => {
       s({ m: "waiting", namespace: "a", pod: "web-1", container: "app", reason: "CrashLoopBackOff" }, 1),
       s({ m: "notReady", namespace: "a", pod: "web-1" }, 1),
       s({ m: "deployment", namespace: "b", deployment: "api" }, 2),
-      s({ m: "failedJob", namespace: "c", job_name: "nightly-123" }, 1),
+      s({ m: "failedJob", namespace: "c", job_name: "migrate-db" }, 1),
+      s({ m: "failedCronJob", namespace: "c", cronjob: "nightly" }, 1_764_380_000),
       s({ m: "restarts", namespace: "a", pod: "web-1", container: "app" }, 1.97),
       s({ m: "restarts", namespace: "d", pod: "db-0", container: "pg" }, 6.1),
       s({ m: "running" }, 300),
@@ -68,9 +71,37 @@ describe("parseWorkloads", () => {
     expect(w.problems).toEqual([
       { kind: "waiting", namespace: "a", name: "web-1", detail: "CrashLoopBackOff (app)" },
       { kind: "deployment", namespace: "b", name: "api", detail: "2 unavailable" },
-      { kind: "failedJob", namespace: "c", name: "nightly-123", detail: "failed in the last 24 h" },
+      { kind: "failedJob", namespace: "c", name: "migrate-db", detail: "failed" },
+      { kind: "failedCronJob", namespace: "c", name: "nightly", detail: "latest run failed (started 2025-11-29 01:33 UTC), none succeeded since" },
     ]);
     expect(w.restarts.map((r) => [r.pod, r.count])).toEqual([["db-0", 6], ["web-1", 2]]);
+  });
+});
+
+describe("failed jobs", () => {
+  // The same judgement as gh_hdc's KubeCronJobFailed / KubeJobFailed rules. PromQL isn't evaluated
+  // here, so these pin the parts that make it right.
+  it("judges a CronJob by its latest run: a failed run older than its last success doesn't count", () => {
+    expect(FAILED_CRONJOBS).toContain(`max by (namespace, cronjob)`);
+    expect(FAILED_CRONJOBS).toContain(`unless on (namespace, cronjob) (max by (namespace, cronjob)`);
+    expect(FAILED_CRONJOBS).toContain(`< on (namespace, cronjob) max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)`);
+    expect(FAILED_CRONJOBS).toContain(`kube_job_owner{owner_kind="CronJob"}`);
+  });
+
+  it("counts a Job as failed by its Failed condition, not by a pod that failed and was retried", () => {
+    for (const q of [FAILED_CRONJOBS, FAILED_JOBS]) {
+      expect(q).toContain(`kube_job_failed{condition="true"} == 1`);
+      expect(q).not.toContain("kube_job_status_failed");
+    }
+  });
+
+  it("leaves a CronJob's runs to the CronJob entry, so none is listed twice", () => {
+    expect(FAILED_JOBS).toBe(`(kube_job_failed{condition="true"} == 1) unless on (namespace, job_name) kube_job_owner{owner_kind="CronJob"}`);
+  });
+
+  it("asks for both in the workloads query", () => {
+    expect(WORKLOADS_QUERY).toContain(`label_replace(${FAILED_JOBS}, "m", "failedJob", "", "")`);
+    expect(WORKLOADS_QUERY).toContain(`label_replace(${FAILED_CRONJOBS}, "m", "failedCronJob", "", "")`);
   });
 });
 

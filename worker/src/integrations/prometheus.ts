@@ -125,6 +125,25 @@ export function parseMachines(samples: Sample[]): Machine[] {
 
 // --- Kubernetes workloads -------------------------------------------------------
 
+// A Job is failed while kube-state-metrics says its Failed condition is true.
+const FAILED_JOB = `(kube_job_failed{condition="true"} == 1)`;
+/** Each failed CronJob run's start time, labelled with its CronJob. */
+const FAILED_RUN_STARTS = `label_replace((kube_job_status_start_time and on (namespace, job_name) ${FAILED_JOB}) * on (namespace, job_name) group_left (owner_name) kube_job_owner{owner_kind="CronJob"}, "cronjob", "$1", "owner_name", "(.+)")`;
+const LATEST_FAILED_RUN = `max by (namespace, cronjob) (${FAILED_RUN_STARTS})`;
+
+/**
+ * Failed Jobs, judged as the KubeJobFailed / KubeCronJobFailed alerts are
+ * (gh_hdc, kubernetes/rancher-monitoring/helm/values.yaml):
+ *  - a CronJob is failing while its latest failed run is newer than its last
+ *    success, one entry per CronJob. A CronJob keeps its last few failed Jobs
+ *    whatever happens after, so counting those would show it broken long
+ *    after a later run fixed it. Without a last-success time (it never
+ *    succeeded, or kube-state-metrics doesn't say), any failed run counts.
+ *  - a Job no CronJob owns is failed while it exists: nothing supersedes it.
+ */
+export const FAILED_CRONJOBS = `${LATEST_FAILED_RUN} unless on (namespace, cronjob) (${LATEST_FAILED_RUN} < on (namespace, cronjob) max by (namespace, cronjob) (kube_cronjob_status_last_successful_time))`;
+export const FAILED_JOBS = `${FAILED_JOB} unless on (namespace, job_name) kube_job_owner{owner_kind="CronJob"}`;
+
 export const WORKLOADS_QUERY = [
   tag("waiting", `kube_pod_container_status_waiting_reason{reason!~"ContainerCreating|PodInitializing"} == 1`),
   tag("notReady", `(kube_pod_status_ready{condition="false"} == 1) and on (namespace, pod) (kube_pod_status_phase{phase="Running"} == 1)`),
@@ -132,13 +151,14 @@ export const WORKLOADS_QUERY = [
   tag("deployment", `kube_deployment_status_replicas_unavailable > 0`),
   tag("statefulset", `kube_statefulset_status_replicas - kube_statefulset_status_replicas_ready > 0`),
   tag("daemonset", `kube_daemonset_status_number_unavailable > 0`),
-  tag("failedJob", `(kube_job_status_failed > 0) and on (namespace, job_name) (time() - kube_job_status_start_time < 86400)`),
+  tag("failedJob", FAILED_JOBS),
+  tag("failedCronJob", FAILED_CRONJOBS),
   tag("restarts", `increase(kube_pod_container_status_restarts_total[1h]) >= 1`),
   tag("running", `sum(kube_pod_status_phase{phase="Running"})`),
   tag("pods", `count(kube_pod_info)`),
 ].join(" or ");
 
-export type ProblemKind = "waiting" | "notReady" | "pending" | "deployment" | "statefulset" | "daemonset" | "failedJob";
+export type ProblemKind = "waiting" | "notReady" | "pending" | "deployment" | "statefulset" | "daemonset" | "failedJob" | "failedCronJob";
 
 export interface Workloads {
   podsRunning: number | null;
@@ -158,7 +178,13 @@ export function parseWorkloads(samples: Sample[]): Workloads {
     ...by(samples, "deployment").map((s) => ({ kind: "deployment" as const, namespace: ns(s), name: s.metric.deployment ?? "", detail: `${n(s.value)} unavailable` })),
     ...by(samples, "statefulset").map((s) => ({ kind: "statefulset" as const, namespace: ns(s), name: s.metric.statefulset ?? "", detail: `${n(s.value)} not ready` })),
     ...by(samples, "daemonset").map((s) => ({ kind: "daemonset" as const, namespace: ns(s), name: s.metric.daemonset ?? "", detail: `${n(s.value)} unavailable` })),
-    ...by(samples, "failedJob").map((s) => ({ kind: "failedJob" as const, namespace: ns(s), name: s.metric.job_name ?? "", detail: "failed in the last 24 h" })),
+    ...by(samples, "failedJob").map((s) => ({ kind: "failedJob" as const, namespace: ns(s), name: s.metric.job_name ?? "", detail: "failed" })),
+    ...by(samples, "failedCronJob").map((s) => ({
+      kind: "failedCronJob" as const,
+      namespace: ns(s),
+      name: s.metric.cronjob ?? "",
+      detail: `latest run failed${Number.isFinite(s.value) && s.value > 0 ? ` (started ${new Date(s.value * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC)` : ""}, none succeeded since`,
+    })),
   ];
   // A container waiting on a crash also shows as a not-ready pod; keep the more specific one.
   const waitingPods = new Set(problems.filter((p) => p.kind === "waiting").map((p) => `${p.namespace}/${p.name}`));
