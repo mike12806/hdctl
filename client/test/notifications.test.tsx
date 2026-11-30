@@ -258,7 +258,12 @@ describe("the record", () => {
 
   it("clears all that it shows at once", async () => {
     fakeBrowser();
-    feed.open = [incident({ id: 1 }), incident({ id: 2, title: "Immich is down" }), incident({ id: 3, title: "Vault is sealed", ackedAt: Date.now() })];
+    // Distinct first-seen times, so the order shown (newest first) doesn't hang on the clock ticking between fixtures.
+    feed.open = [
+      incident({ id: 2, title: "Immich is down", firstSeenAt: Date.now() - 20 * 60_000 }),
+      incident({ id: 1, firstSeenAt: Date.now() - 5 * 60_000 }),
+      incident({ id: 3, title: "Vault is sealed", ackedAt: Date.now() }),
+    ];
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Clear all (2)" }));
     await vi.waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/api/notify/incidents/ack", body: { ids: [1, 2] } }));
