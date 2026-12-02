@@ -70,8 +70,8 @@ jobs:
             kv/data/github/hdctl/pihole dns8 | PIHOLE_DNS8 ;
             kv/data/github/hdctl/pihole dns9 | PIHOLE_DNS9 ;
             kv/data/github/hdctl/pihole dns10 | PIHOLE_DNS10 ;
-            kv/data/github/hdctl/pihole k8s-dns | PIHOLE_K8S_DNS ;
-            kv/data/github/hdctl/pihole k8s-dns2 | PIHOLE_K8S_DNS2 ;
+            kv/data/github/hdctl/pihole dns11 | PIHOLE_DNS11 ;
+            kv/data/github/hdctl/pihole dns12 | PIHOLE_DNS12 ;
             kv/data/ci/github GH_HDC_PAT | HDCTL_GITHUB_TOKEN ;
             kv/data/ci/proxmox PVE_TOKEN_ID | PVE_TOKEN_ID ;
             kv/data/ci/proxmox PVE_SECRET | PVE_SECRET ;
@@ -176,8 +176,8 @@ jobs:
           # which log in without TOTP. Keys are the hdctl target ids.
           PIHOLE_PASSWORDS=$(jq -cn \
             --arg dns7 "$PIHOLE_DNS7" --arg dns8 "$PIHOLE_DNS8" --arg dns9 "$PIHOLE_DNS9" \
-            --arg dns10 "$PIHOLE_DNS10" --arg k8sdns "$PIHOLE_K8S_DNS" --arg k8sdns2 "$PIHOLE_K8S_DNS2" \
-            '{dns7: $dns7, dns8: $dns8, dns9: $dns9, dns10: $dns10, "k8s-dns": $k8sdns, "k8s-dns2": $k8sdns2} | with_entries(select(.value != ""))')
+            --arg dns10 "$PIHOLE_DNS10" --arg dns11 "$PIHOLE_DNS11" --arg dns12 "$PIHOLE_DNS12" \
+            '{dns7: $dns7, dns8: $dns8, dns9: $dns9, dns10: $dns10, dns11: $dns11, dns12: $dns12} | with_entries(select(.value != ""))')
           echo "::add-mask::$PIHOLE_PASSWORDS"
           jq -n \
             --arg ARGOCD_TOKEN "$ARGOCD_TOKEN" \
