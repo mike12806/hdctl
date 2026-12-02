@@ -54,7 +54,7 @@ describe("GET /api/dns", () => {
     const res = await call(t.env, "/api/dns");
     expect(res.status).toBe(200);
     const body = (await res.json()) as Body;
-    expect(body.hosts.map((h) => h.host)).toEqual(["dns7", "dns8", "dns9", "dns10", "k8s-dns", "k8s-dns2"]);
+    expect(body.hosts.map((h) => h.host)).toEqual(["dns7", "dns8", "dns9", "dns10", "dns11", "dns12"]);
     expect(body.hosts[0]).toMatchObject({ host: "dns7", error: null, enabled: true, queriesToday: 187010, blockedToday: 9481, blockedPercent: 5.07, clients: 42 });
     expect(body.hosts[1]).toMatchObject({ host: "dns8", enabled: false });
 
@@ -76,7 +76,7 @@ describe("GET /api/dns", () => {
 
   it("shows a Pi-hole that fails as its error with no numbers, and the others as normal", async () => {
     const base = fakePiholes({
-      login: { "k8s-dns": () => Response.json({ error: { key: "api_seats_exceeded", message: "API seats exceeded", hint: "increase webserver.api.max_sessions" } }, { status: 429 }) },
+      login: { "dns11": () => Response.json({ error: { key: "api_seats_exceeded", message: "API seats exceeded", hint: "increase webserver.api.max_sessions" } }, { status: 429 }) },
       summary: { dns9: () => Response.json({ error: { key: "database_error", message: "Internal server error", hint: null } }, { status: 500 }) },
     });
     const t = testEnv({
@@ -90,7 +90,7 @@ describe("GET /api/dns", () => {
     const body = (await (await call(t.env, "/api/dns")).json()) as Body;
     const by = Object.fromEntries(body.hosts.map((h) => [h.host, h]));
     const none = { enabled: null, queriesToday: null, blockedToday: null, blockedPercent: null, clients: null };
-    expect(by["k8s-dns"]).toMatchObject({ error: "login refused: HTTP 429 API seats exceeded (increase webserver.api.max_sessions)", ...none });
+    expect(by["dns11"]).toMatchObject({ error: "login refused: HTTP 429 API seats exceeded (increase webserver.api.max_sessions)", ...none });
     expect(by.dns9).toMatchObject({ error: "GET /api/stats/summary: HTTP 500 Internal server error", ...none });
     expect(by.dns10).toMatchObject({ error: "connection refused", ...none });
     expect(by.dns7).toMatchObject({ error: null, queriesToday: 187010 });
@@ -98,7 +98,7 @@ describe("GET /api/dns", () => {
     // A read that failed after login still closes the session.
     expect(t.calls.filter((c) => c.target === "dns9").map((c) => c.method).at(-1)).toBe("DELETE");
     // A refused login has no session to close.
-    expect(t.calls.filter((c) => c.target === "k8s-dns" && c.method === "DELETE")).toEqual([]);
+    expect(t.calls.filter((c) => c.target === "dns11" && c.method === "DELETE")).toEqual([]);
   });
 
   it("reports a wrong password with FTL's message, and never the password", async () => {
@@ -134,17 +134,17 @@ describe("GET /api/dns", () => {
   });
 
   // Plain HTTP only where nothing goes to a LAN address: dns9/dns10 through
-  // their own host's tunnel to the Pi-hole container next to it, the k8s ones
-  // through their in-cluster Service like every cluster target. dns7/dns8 by
-  // IP over verified HTTPS.
+  // their own host's tunnel to the Pi-hole container next to it. dns7/dns8 by
+  // IP over verified HTTPS, and dns11/dns12 (LXCs serving plain HTTP) over
+  // verified HTTPS through the cluster gateway.
   it("reaches each Pi-hole over verified HTTPS by IP, or over HTTP only inside its own host or the cluster", () => {
     expect(PIHOLES.map((p) => [p.id, p.address.ipv4 ?? p.address.hostname, p.scheme, p.tunnelId ?? "shared"])).toEqual([
       ["dns7", "192.168.9.3", "https", "shared"],
       ["dns8", "192.168.9.7", "https", "shared"],
       ["dns9", "pihole", "http", "71861341-ea94-4445-9d85-e36d12a7a7bb"],
       ["dns10", "pihole", "http", "bc2ee780-919e-42c9-ac9f-6ba44d05d7db"],
-      ["k8s-dns", "pihole.pihole.svc.cluster.local", "http", "shared"],
-      ["k8s-dns2", "pihole.pihole-2.svc.cluster.local", "http", "shared"],
+      ["dns11", "192.168.1.3", "https", "shared"],
+      ["dns12", "10.43.162.1", "https", "shared"],
     ]);
   });
 });

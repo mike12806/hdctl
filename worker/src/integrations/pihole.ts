@@ -19,7 +19,7 @@ export const PIHOLES: readonly Target[] = TARGETS.filter((t) => t.group === "dns
 const TIMEOUT_MS = 10_000;
 
 export interface PiHole {
-  /** The hdctl target id (dns7, k8s-dns2, ...). */
+  /** The hdctl target id (dns7, dns12, ...). */
   host: string;
   link: string | null;
   /** Why this Pi-hole has no numbers. Never set together with any of them. */

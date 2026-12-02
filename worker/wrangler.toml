@@ -217,13 +217,13 @@ service_id = "01a20404-caae-7910-808e-474eaa00edfb"
 remote = true
 
 [[vpc_services]]
-binding = "PIHOLE_K8S_DNS"
-service_id = "01a20404-d51c-7353-a1e7-232253ec6b6a"
+binding = "PIHOLE_DNS11"
+service_id = "01a236d5-5354-7040-846b-eb73717405a4"
 remote = true
 
 [[vpc_services]]
-binding = "PIHOLE_K8S_DNS2"
-service_id = "01a20404-dc49-7c81-aac2-b884ea0ee850"
+binding = "PIHOLE_DNS12"
+service_id = "01a236d6-b2a4-7ee3-b476-0d96572cbc5e"
 remote = true
 
 [[vpc_services]]

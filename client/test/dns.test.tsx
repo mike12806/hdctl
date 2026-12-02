@@ -8,7 +8,7 @@ const overview = (): DnsOverview => ({
   hosts: [
     { host: "dns7", link: "https://dns7.mfaherty.net/admin/", error: null, enabled: true, queriesToday: 187010, blockedToday: 9481, blockedPercent: 5.07, clients: 42 },
     { host: "dns8", link: null, error: null, enabled: false, queriesToday: 1200, blockedToday: 0, blockedPercent: 0, clients: 3 },
-    { host: "k8s-dns", link: null, error: "login refused: HTTP 429 API seats exceeded", enabled: null, queriesToday: null, blockedToday: null, blockedPercent: null, clients: null },
+    { host: "dns11", link: null, error: "login refused: HTTP 429 API seats exceeded", enabled: null, queriesToday: null, blockedToday: null, blockedPercent: null, clients: null },
   ],
 });
 
@@ -27,7 +27,7 @@ describe("DNS page", () => {
     expect(within(row("dns7")).getByText("9,481 (5.1%)")).toBeTruthy();
     expect(within(row("dns8")).getByText("off")).toBeTruthy();
 
-    const failed = row("k8s-dns");
+    const failed = row("dns11");
     expect(within(failed).getByRole("alert").textContent).toBe("login refused: HTTP 429 API seats exceeded");
     expect(within(failed).queryByText("unknown")).toBeNull();
     expect(failed.querySelectorAll("td")).toHaveLength(2); // the name and the error, no number cells
