@@ -227,6 +227,11 @@ service_id = "01a236d6-b2a4-7ee3-b476-0d96572cbc5e"
 remote = true
 
 [[vpc_services]]
+binding = "PIHOLE_DNS13"
+service_id = "01a23971-2458-7a53-8da0-99a567804582"
+remote = true
+
+[[vpc_services]]
 binding = "HOMEASSISTANT"
 service_id = "01a1b8ad-a19f-7511-a725-40169d5d1aff"
 remote = true

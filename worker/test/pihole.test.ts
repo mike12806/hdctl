@@ -54,7 +54,7 @@ describe("GET /api/dns", () => {
     const res = await call(t.env, "/api/dns");
     expect(res.status).toBe(200);
     const body = (await res.json()) as Body;
-    expect(body.hosts.map((h) => h.host)).toEqual(["dns7", "dns8", "dns9", "dns10", "dns11", "dns12"]);
+    expect(body.hosts.map((h) => h.host)).toEqual(["dns7", "dns8", "dns9", "dns10", "dns11", "dns12", "dns13"]);
     expect(body.hosts[0]).toMatchObject({ host: "dns7", error: null, enabled: true, queriesToday: 187010, blockedToday: 9481, blockedPercent: 5.07, clients: 42 });
     expect(body.hosts[1]).toMatchObject({ host: "dns8", enabled: false });
 
@@ -135,7 +135,7 @@ describe("GET /api/dns", () => {
 
   // Plain HTTP only where nothing goes to a LAN address: dns9/dns10 through
   // their own host's tunnel to the Pi-hole container next to it. dns7/dns8 by
-  // IP over verified HTTPS, and dns11/dns12 (LXCs serving plain HTTP) over
+  // IP over verified HTTPS, and dns11-dns13 (LXCs serving plain HTTP) over
   // verified HTTPS through the cluster gateway.
   it("reaches each Pi-hole over verified HTTPS by IP, or over HTTP only inside its own host or the cluster", () => {
     expect(PIHOLES.map((p) => [p.id, p.address.ipv4 ?? p.address.hostname, p.scheme, p.tunnelId ?? "shared"])).toEqual([
@@ -145,6 +145,7 @@ describe("GET /api/dns", () => {
       ["dns10", "pihole", "http", "bc2ee780-919e-42c9-ac9f-6ba44d05d7db"],
       ["dns11", "192.168.1.3", "https", "shared"],
       ["dns12", "10.43.162.1", "https", "shared"],
+      ["dns13", "hdc-gateway-nginx-gateway.kube-system.svc.cluster.local", "https", "shared"],
     ]);
   });
 });
