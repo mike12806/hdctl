@@ -279,7 +279,7 @@ describe("the ten-minute feeds, end to end", () => {
     await tick(t); // 12:10, read once
     await tick(t, 4); // 12:12 to 12:18: not due
     expect(await alarms(t, phone)).toEqual([]);
-    expect(t.calls.filter((c) => c.path === "/api/dns/blocking")).toHaveLength(6);
+    expect(t.calls.filter((c) => c.path === "/api/dns/blocking")).toHaveLength(TARGETS.filter((x) => x.group === "dns").length);
     await tick(t); // 12:20, read twice
     expect((await alarms(t, phone)).map((p) => [p.tag, p.title])).toEqual([["hdctl:dns:dns8", "Pi-hole dns8 isn't blocking"]]);
   });

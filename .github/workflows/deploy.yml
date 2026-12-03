@@ -72,6 +72,7 @@ jobs:
             kv/data/github/hdctl/pihole dns10 | PIHOLE_DNS10 ;
             kv/data/github/hdctl/pihole dns11 | PIHOLE_DNS11 ;
             kv/data/github/hdctl/pihole dns12 | PIHOLE_DNS12 ;
+            kv/data/github/hdctl/pihole dns13 | PIHOLE_DNS13 ;
             kv/data/ci/github GH_HDC_PAT | HDCTL_GITHUB_TOKEN ;
             kv/data/ci/proxmox PVE_TOKEN_ID | PVE_TOKEN_ID ;
             kv/data/ci/proxmox PVE_SECRET | PVE_SECRET ;
@@ -177,7 +178,8 @@ jobs:
           PIHOLE_PASSWORDS=$(jq -cn \
             --arg dns7 "$PIHOLE_DNS7" --arg dns8 "$PIHOLE_DNS8" --arg dns9 "$PIHOLE_DNS9" \
             --arg dns10 "$PIHOLE_DNS10" --arg dns11 "$PIHOLE_DNS11" --arg dns12 "$PIHOLE_DNS12" \
-            '{dns7: $dns7, dns8: $dns8, dns9: $dns9, dns10: $dns10, dns11: $dns11, dns12: $dns12} | with_entries(select(.value != ""))')
+            --arg dns13 "$PIHOLE_DNS13" \
+            '{dns7: $dns7, dns8: $dns8, dns9: $dns9, dns10: $dns10, dns11: $dns11, dns12: $dns12, dns13: $dns13} | with_entries(select(.value != ""))')
           echo "::add-mask::$PIHOLE_PASSWORDS"
           jq -n \
             --arg ARGOCD_TOKEN "$ARGOCD_TOKEN" \
