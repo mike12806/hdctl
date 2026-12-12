@@ -56,7 +56,7 @@ jobs:
           fi
 
       - name: Read secrets from Vault
-        uses: mike12806/public-jobs/.github/actions/vault-secrets@befe2da62ccb590098986486e40a1877107fc931 # main
+        uses: mike12806/public-jobs/.github/actions/vault-secrets@bcb79667c93b3e3a90dc9302f5b7b32b588a04ee # main
         with:
           role: hdctl-deploy
           hostname: github-hdctl-deploy
