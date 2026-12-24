@@ -198,12 +198,12 @@ remote = true
 
 [[vpc_services]]
 binding = "PIHOLE_DNS7"
-service_id = "01a1d622-a49b-7060-8750-eea181ddfc6e"
+service_id = "01a2a851-6db9-78c0-bb58-f6b0545343c1"
 remote = true
 
 [[vpc_services]]
 binding = "PIHOLE_DNS8"
-service_id = "01a1d622-ab16-74f3-8e37-57b2a452eb23"
+service_id = "01a2a851-76f5-7032-92ba-611a23e49cb7"
 remote = true
 
 [[vpc_services]]
