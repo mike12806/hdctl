@@ -133,14 +133,15 @@ describe("GET /api/dns", () => {
     expect(t.calls).toEqual([]);
   });
 
-  // Plain HTTP only where nothing goes to a LAN address: dns9/dns10 through
-  // their own host's tunnel to the Pi-hole container next to it. dns7/dns8 by
-  // IP over verified HTTPS, and dns11-dns13 (LXCs serving plain HTTP) over
-  // verified HTTPS through the cluster gateway.
+  // Plain HTTP only where nothing goes to a LAN address: dns7-dns10 through
+  // their own host's tunnel to the Pi-hole on that host (dns9/dns10 by its
+  // container name, dns7/dns8 by the port Pi-hole publishes on the host's own
+  // address), and dns11-dns13 (LXCs serving plain HTTP) over verified HTTPS
+  // through the cluster gateway.
   it("reaches each Pi-hole over verified HTTPS by IP, or over HTTP only inside its own host or the cluster", () => {
     expect(PIHOLES.map((p) => [p.id, p.address.ipv4 ?? p.address.hostname, p.scheme, p.tunnelId ?? "shared"])).toEqual([
-      ["dns7", "192.168.9.3", "https", "shared"],
-      ["dns8", "192.168.9.7", "https", "shared"],
+      ["dns7", "192.168.9.3", "http", "425a5b3b-f782-4f2e-87a4-e52f2ed520b5"],
+      ["dns8", "192.168.9.7", "http", "8d8d63ac-c3b0-48f6-8166-9407e5837c1c"],
       ["dns9", "pihole", "http", "71861341-ea94-4445-9d85-e36d12a7a7bb"],
       ["dns10", "pihole", "http", "bc2ee780-919e-42c9-ac9f-6ba44d05d7db"],
       ["dns11", "192.168.1.3", "https", "shared"],
